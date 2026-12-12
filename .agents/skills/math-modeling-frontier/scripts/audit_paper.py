@@ -5,7 +5,7 @@ Deterministic Stage 1 (Hard Compliance), Section-Aware & Substantive Stage 2
 Defensive / AI-Slop / Cheap-Table Signals), PDF Page Renderer & Full Math-Token
 Scanner, Body-vs-Appendix Page-Limit Gate, Field-by-Field 00_plan.md Live-Rule
 Gate, Cross-Artifact Freshness & Orphan-Table Guard, Deliverable CSV/HTML Payload
-Auditor, and O(1) `handoff.md` Relay Validator (v2.0).
+Auditor, and O(1) `handoff.md` Relay Validator (v2.1).
 
 Exit code:
   0 = Stage 1 / Handoff / Plan checks PASS
@@ -46,6 +46,8 @@ INTERNAL_LEAK_PATTERNS: List[Tuple[str, str]] = [
     ("INTERNAL_LEAK", r"\b3-Attempt\b"),
     ("INTERNAL_LEAK", r"\bCircuit\s+Breaker\b"),
     ("INTERNAL_LEAK", r"\bAnti-Defensive\b"),
+    ("INTERNAL_LEAK", r"\bsession_catchup\.py\b"),
+    ("INTERNAL_LEAK", r"\bMM\s+(?:Step\s+[1-6]|Catchup|Compound)\b"),
     ("INTERNAL_LEAK", r"L[123]\s*降级"),
 ]
 
@@ -471,7 +473,7 @@ def check_stage2_substantive_quality(
         re.IGNORECASE,
     )
     boilerplate_code_rx = re.compile(
-        r"\b(build_report\.py|build_ai_statement\.py|package_support\.py|plot_style\.py|audit_paper\.py|sync_metrics\.py|init_project\.py)\b",
+        r"\b(build_report\.py|build_ai_statement\.py|package_support\.py|plot_style\.py|audit_paper\.py|sync_metrics\.py|init_project\.py|session_catchup\.py)\b",
         re.IGNORECASE,
     )
     non_modeling_sec_rx = re.compile(
@@ -1211,7 +1213,7 @@ def check_pdf_metadata(
         r"(?im)^[ \t]*(?:(?:[\w.-]+[/\\])*[\w.-]+\.(?:py|r|m|jl|cpp|c|h|java|rs|js|ts)[ \t]*$|#!/)"
     )
     boilerplate_code_rx = re.compile(
-        r"\b(build_report\.py|build_ai_statement\.py|package_support\.py|plot_style\.py|audit_paper\.py|sync_metrics\.py|init_project\.py)\b",
+        r"\b(build_report\.py|build_ai_statement\.py|package_support\.py|plot_style\.py|audit_paper\.py|sync_metrics\.py|init_project\.py|session_catchup\.py)\b",
         re.IGNORECASE,
     )
     appendix_page: Optional[int] = None
@@ -2075,7 +2077,7 @@ def main() -> int:
     ban_terms = [t.strip() for t in args.ban_terms.split(",") if t.strip()]
     total_hard_fails = 0
     print("=" * 72)
-    print("MATH MODELING FRONTIER AUDIT & RELAY VALIDATOR (v2.0)")
+    print("MATH MODELING FRONTIER AUDIT & RELAY VALIDATOR (v2.1)")
     print("=" * 72)
 
     # ---- OPTIONAL: O(1) HANDOFF RELAY CHECK ----

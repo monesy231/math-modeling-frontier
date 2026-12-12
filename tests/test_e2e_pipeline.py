@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-End-to-end test suite for math-modeling-frontier v2.0 scripts:
-  - init_project.py (O(1) workspace + Prompt Traceability + Parameter Provenance + SHA-256 raw seal)
+End-to-end test suite for math-modeling-frontier v2.1 scripts:
+  - init_project.py (O(1) workspace + Prompt Traceability + Parameter Provenance + Wave Duty Matrix + SHA-256 raw seal)
+  - session_catchup.py (O(1) crash/compaction recovery, dirty-git guard, goal-backward Gates 1-6)
   - plot_style.py (headless Agg backend + monochrome palette + legend collision guard + group_close_points + plot_delta_bars)
   - sync_metrics.py (Chinese/Unicode unique macros, collision abort, deep-array NaN guard, BOM tolerance, orphan pruning, manifest)
   - audit_paper.py (missing-artifact hard fail, failed PDF render hard fail,
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +43,8 @@ INIT_SCRIPT = SCRIPTS_DIR / "init_project.py"
 PLOT_SCRIPT = SCRIPTS_DIR / "plot_style.py"
 SYNC_SCRIPT = SCRIPTS_DIR / "sync_metrics.py"
 AUDIT_SCRIPT = SCRIPTS_DIR / "audit_paper.py"
+CATCHUP_SCRIPT = SCRIPTS_DIR / "session_catchup.py"
+SKILL_DIR = REPO_ROOT / ".agents" / "skills" / "math-modeling-frontier"
 
 
 def run_py(script: Path, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -1324,6 +1328,193 @@ Unfortunately, the stationary kernel is merely valid within $\pm 10\%$ perturbat
         warns_leg = ps.check_figure_layout(fig_leg)
         ps.plt.close(fig_leg)
         self.assertTrue(any("Legend" in w for w in warns_leg), f"Expected legend overlap warning, got: {warns_leg}")
+
+    def test_15_v21_skill_cso_contract_and_session_catchup_gates(self) -> None:
+        import pymupdf as fitz  # type: ignore
+
+        # 1. SKILL.md CSO trigger-only frontmatter, lean line budget, and valid internal links
+        skill_md = SKILL_DIR / "SKILL.md"
+        skill_text = skill_md.read_text(encoding="utf-8")
+        skill_lines = skill_text.splitlines()
+        self.assertLessEqual(len(skill_lines), 75, f"SKILL.md exceeded ultra-lean 75-line cap ({len(skill_lines)} lines)")
+        m_fm = re.match(r"^---\n(.*?)\n---\n", skill_text, flags=re.DOTALL)
+        self.assertIsNotNone(m_fm, "SKILL.md missing YAML frontmatter")
+        fm = m_fm.group(1)
+        self.assertIn("name: math-modeling-frontier", fm)
+        self.assertIn("license: MIT", fm)
+        self.assertIn("compatibility:", fm)
+        self.assertIn('version: "2.1"', fm)
+        m_desc = re.search(r"description:\s*>-\n((?:\s+.*\n)+)", fm)
+        self.assertIsNotNone(m_desc, "SKILL.md frontmatter missing multiline description")
+        desc = " ".join(ln.strip() for ln in m_desc.group(1).splitlines())
+        self.assertTrue(desc.startswith("Use when "), f"CSO description must start with trigger condition: {desc}")
+        for kw in ("MCM/ICM", "CUMCM", "数模竞赛", "MM Step 1", "MM Catchup", "MM Compound"):
+            self.assertIn(kw, desc)
+        self.assertNotIn("Uses O(1) layered relay", desc, "CSO description must not summarize internal workflow")
+
+        for rel_target in re.findall(r"\]\((\./[^)#]+)\)", skill_text):
+            self.assertTrue((SKILL_DIR / rel_target).is_file(), f"Broken relative link in SKILL.md: {rel_target}")
+
+        # 2. Scaffold workspace & verify Wave Duty Matrix + Intra-Contest Compound table
+        self.assertEqual(run_py(INIT_SCRIPT, str(self.root), "--contest", "2026 MCM", "--lang", "en").returncode, 0)
+        plan_path = self.root / "00_plan.md"
+        log_path = self.root / "01_log.md"
+        handoff_path = self.root / "handoff.md"
+        self.assertIn("Wave-Organized", plan_path.read_text(encoding="utf-8"))
+        self.assertIn("Reusable Lessons & Gotchas", log_path.read_text(encoding="utf-8"))
+
+        # Cold-start catchup (--json) before Step 1 completion
+        res_cold = run_py(CATCHUP_SCRIPT, str(self.root), "--json")
+        self.assertEqual(res_cold.returncode, 0, res_cold.stderr + res_cold.stdout)
+        cold_data = json.loads(res_cold.stdout)
+        self.assertFalse(cold_data["plan"]["sec0_ok"])
+        self.assertIn("[F] Flagship", cold_data["handoff"]["next_role"] or "")
+        self.assertIn("MM Step 1", cold_data["recommended_next_action"])
+
+        # Gate 1 MUST FAIL on fresh unconfirmed workspace
+        res_g1_fail = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "1")
+        self.assertEqual(res_g1_fail.returncode, 2)
+        self.assertIn("GATE 1 FAIL", res_g1_fail.stdout)
+        self.assertIn("[GATE_M]", res_g1_fail.stdout)
+
+        # Populate Step 1 deliverables: raw seal + confirmed Sec. 0 + traceability + spine + EDA log
+        (self.root / "00_problem" / "prompt.txt").write_text("Official prompt Q1.", encoding="utf-8")
+        (self.root / "01_data" / "raw" / "input.csv").write_text("x,y\n1,2\n", encoding="utf-8")
+        self.assertEqual(run_py(INIT_SCRIPT, str(self.root), "--lock-raw").returncode, 0)
+        self._write_confirmed_plan(plan_path)
+        plan_txt = plan_path.read_text(encoding="utf-8")
+        # Re-insert verified Prompt Traceability table inside Sec. 0 (before ## 1.)
+        sec1_idx = plan_txt.index("## 1.")
+        trace_block = (
+            "### Prompt Sub-Question & Requirement Traceability Checklist\n"
+            "| Prompt Requirement / Sub-Q | Official Deliverable / Metric / Format | Model & Paper Section | Verified? |\n"
+            "| :--- | :--- | :--- | :--- |\n"
+            "| Q1: Predict demand trajectory | RMSE & 95% CI | Sec. 3 | `PENDING` |\n\n"
+        )
+        plan_txt = plan_txt[:sec1_idx] + trace_block + plan_txt[sec1_idx:]
+        # Replace Sec. 2 template placeholders with real derivation spine
+        sec2_start = plan_txt.index("## 2.")
+        sec3_start = plan_txt.index("## 3.")
+        plan_txt = (
+            plan_txt[:sec2_start]
+            + "## 2. Coherent `Q1 -> Qn` Math Derivation Spine\n"
+            + "- **Q1**: Coupled state-space ODE with MLE likelihood and identifiable decay constant.\n"
+            + "- **Global Baseline Path (Gate P1)**: `02_src/solver.py` + `02_src/verify.py`.\n\n"
+            + plan_txt[sec3_start:]
+        )
+        plan_path.write_text(plan_txt, encoding="utf-8")
+        log_path.write_text(
+            log_path.read_text(encoding="utf-8") + "\n- EDA: 2 rows, 0 missing; DOI: 10.1000/test-physics.\n",
+            encoding="utf-8",
+        )
+        res_g1_ok = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "1")
+        self.assertEqual(res_g1_ok.returncode, 0, res_g1_ok.stdout + res_g1_ok.stderr)
+        self.assertIn("GATE 1 PASS", res_g1_ok.stdout)
+
+        # 3. Gate 2 (Baseline): fail before clean data/src/metrics, fail on NaN, pass when valid
+        self.assertEqual(run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "2").returncode, 2)
+        (self.root / "01_data" / "clean" / "clean.csv").write_text("x,y\n1,2\n", encoding="utf-8")
+        (self.root / "02_src" / "solver.py").write_text("print('ok')\n", encoding="utf-8")
+        (self.root / "02_src" / "verify.py").write_text("assert True\n", encoding="utf-8")
+        metrics_dir = self.root / "03_outputs" / "metrics"
+        (metrics_dir / "baseline.json").write_text('{"rmse": NaN}', encoding="utf-8")
+        res_g2_nan = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "2")
+        self.assertEqual(res_g2_nan.returncode, 2)
+        self.assertIn("NaN/Inf", res_g2_nan.stdout)
+
+        (metrics_dir / "baseline.json").write_text('{"rmse": 0.42, "r2": 0.94}', encoding="utf-8")
+        res_g2_ok = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "2")
+        self.assertEqual(res_g2_ok.returncode, 0, res_g2_ok.stdout)
+
+        # 4. Gate 3 (Visuals + Fresh Sync): fail before paired figs & sync, pass after, fail when stale
+        self.assertEqual(run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "3").returncode, 2)
+        figs_dir = self.root / "03_outputs" / "figs"
+        self.assertEqual(run_py(PLOT_SCRIPT, "--self-test", "--lang", "en", "--out", str(figs_dir)).returncode, 0)
+        paper_dir = self.root / "04_paper"
+        self.assertEqual(
+            run_py(SYNC_SCRIPT, "--metrics-dir", str(metrics_dir), "--paper-dir", str(paper_dir)).returncode, 0
+        )
+        res_g3_ok = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "3")
+        self.assertEqual(res_g3_ok.returncode, 0, res_g3_ok.stdout)
+
+        # Make sync stale -> Gate 3 MUST fail
+        gen_tex = paper_dir / "generated_metrics.tex"
+        os.utime(gen_tex, (time.time() - 30.0, time.time() - 30.0))
+        os.utime(metrics_dir / "baseline.json", None)
+        res_g3_stale = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "3")
+        self.assertEqual(res_g3_stale.returncode, 2)
+        self.assertIn("stale", res_g3_stale.stdout.lower())
+        self.assertEqual(
+            run_py(SYNC_SCRIPT, "--metrics-dir", str(metrics_dir), "--paper-dir", str(paper_dir)).returncode, 0
+        )
+
+        # 5. Gate 4 (Gate R): fail while PENDING, pass after marking PASS
+        self.assertEqual(run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "4").returncode, 2)
+        plan_txt = plan_path.read_text(encoding="utf-8").replace(
+            "| **Step 4 · Gate R** | `[F]` | **Pre-Writing Technical & Math Audit** (substance + fidelity) | `PENDING` |",
+            "| **Step 4 · Gate R** | `[F]` | **Pre-Writing Technical & Math Audit** (substance + fidelity) | `PASS` |",
+        )
+        plan_path.write_text(plan_txt, encoding="utf-8")
+        res_g4_ok = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "4")
+        self.assertEqual(res_g4_ok.returncode, 0, res_g4_ok.stdout)
+
+        # 6. Gate 5 (W-Draft) & Gate 6 (W-Audit): leak check + pending traceability check + fresh PDF
+        self.assertEqual(run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "5").returncode, 2)
+        paper_tex = paper_dir / "main.tex"
+        paper_tex.write_text(
+            "\\documentclass{article}\n\\begin{document}\n"
+            "\\section{Model}\nAfter MM Catchup via session_catchup.py we show \\includegraphics{nature_3panel_test_en.pdf}.\n"
+            "\\end{document}\n",
+            encoding="utf-8",
+        )
+        pdf_out = paper_dir / "main.pdf"
+        doc = fitz.open()
+        doc.new_page().insert_text((72, 100), "Clean rendered submission page with RMSE 0.42.")
+        doc.save(str(pdf_out))
+        doc.close()
+        res_g5_ok = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "5")
+        self.assertEqual(res_g5_ok.returncode, 0, res_g5_ok.stdout)
+
+        # Gate 6 MUST FAIL on pending traceability + MM Catchup / session_catchup.py internal leak
+        res_g6_fail = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "6")
+        self.assertEqual(res_g6_fail.returncode, 2)
+        self.assertIn("Traceability", res_g6_fail.stdout)
+        self.assertIn("INTERNAL_LEAK", res_g6_fail.stdout)
+
+        # Fix traceability -> DONE and remove internal leaks -> Gate 6 PASS
+        plan_path.write_text(
+            plan_path.read_text(encoding="utf-8").replace(
+                "| Q1: Predict demand trajectory | RMSE & 95% CI | Sec. 3 | `PENDING` |",
+                "| Q1: Predict demand trajectory | RMSE & 95% CI | Sec. 3 | `DONE` |",
+            ),
+            encoding="utf-8",
+        )
+        paper_tex.write_text(
+            "\\documentclass{article}\n\\begin{document}\n"
+            "\\section{Model}\nThe coupled ODE reaches RMSE 0.42 (Fig.~1 \\includegraphics{nature_3panel_test_en.pdf}).\n"
+            "\\end{document}\n",
+            encoding="utf-8",
+        )
+        os.utime(pdf_out, None)
+        res_g6_ok = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "6")
+        self.assertEqual(res_g6_ok.returncode, 0, res_g6_ok.stdout)
+        self.assertIn("GATE 6 PASS", res_g6_ok.stdout)
+
+        # 7. Dirty git tree detection with --strict-git (fail dirty -> pass clean after commit)
+        if shutil.which("git"):
+            subprocess.run(["git", "init"], cwd=str(self.root), capture_output=True, check=True)
+            res_dirty = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "6", "--strict-git")
+            self.assertEqual(res_dirty.returncode, 2)
+            self.assertIn("GIT_DIRTY", res_dirty.stdout)
+            subprocess.run(["git", "add", "-A"], cwd=str(self.root), capture_output=True, check=True)
+            subprocess.run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "seal"],
+                cwd=str(self.root),
+                capture_output=True,
+                check=True,
+            )
+            res_clean_git = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "6", "--strict-git")
+            self.assertEqual(res_clean_git.returncode, 0, res_clean_git.stdout)
 
 
 if __name__ == "__main__":

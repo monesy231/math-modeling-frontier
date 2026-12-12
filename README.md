@@ -2,13 +2,13 @@
 
 # `math-modeling-frontier`
 
-**面向新一代旗舰模型的极简双层数模竞赛工程 Skill（v2.0）**
-*Rule #0 First · Substantive Math & Narrative · O(1) Relay Memory · Nature/Science Visuals · Zero-Transcription LaTeX*
+**面向新一代旗舰模型的极简双层数模竞赛工程 Skill（v2.1）**
+*Rule #0 First · Substantive Math & Narrative · O(1) Relay & Catchup · Wave Parallelism · Evidence-Before-Claim · Zero-Transcription LaTeX*
 
 [![CI](https://github.com/monesy231/math-modeling-frontier/actions/workflows/ci.yml/badge.svg)](https://github.com/monesy231/math-modeling-frontier/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2B4C7E.svg)](./LICENSE)
-[![Core Protocol](https://img.shields.io/badge/SKILL.md-43_Lines-009E73.svg)](./.agents/skills/math-modeling-frontier/SKILL.md)
-[![Relay Memory](https://img.shields.io/badge/Relay_Memory-O(1)_%E2%89%A480_Lines-D95F02.svg)](#2-o1-分层接力记忆跨模型切换不失忆不爆上下文)
+[![Core Protocol](https://img.shields.io/badge/SKILL.md-56_Lines-009E73.svg)](./.agents/skills/math-modeling-frontier/SKILL.md)
+[![Relay Memory](https://img.shields.io/badge/Relay_Memory-O(1)_%E2%89%A480_Lines-D95F02.svg)](#2-o1-分层接力记忆与零-token-断点恢复跨模型切换不失忆不爆上下文)
 [![Works With](https://img.shields.io/badge/Agents-Antigravity%20%7C%20Codex%20%7C%20Claude%20Code%20%7C%20Cursor-7570B3.svg)](#五-一键安装与本地自测)
 
 </div>
@@ -25,8 +25,8 @@
 3. **重工程轻正文 / 180 页代码倾倒**：把全套画图/排版/打包脚本一股脑倾倒入 PDF 附录，却忽视题面本身的核心提问与正规竞赛排版规范；
 4. **长程漂移与“手抄幻觉”**：切模型忘上下文、半夜改代码重跑后论文里残留旧数字、默认 Matplotlib 廉价丑图、匿名/查重低级失误。
 
-**`math-modeling-frontier` v2.0 的核心哲学：**
-> **以“题目要求、官方规则与问题回答”为最大优先（Rule #0），将 99% 建模创造力还给旗舰模型；把防卡死、防失忆、防编数与“摘要叙事张力 + 数学推导厚度 + 参数文献依据 + 精简附录”全部压进 43 行极简协议与 4 个有完整 E2E 测试与 CI 保障的 Python 脚本。**
+**`math-modeling-frontier` v2.1 的核心哲学：**
+> **以“题目要求、官方规则与问题回答”为最大优先（Rule #0），将 99% 建模创造力还给旗舰模型；融合 GitHub 高星 Agent 工作流工程范式（`superpowers`、`planning-with-files`、`get-shit-done`、`compound-engineering`、`gstack`、`agentskills.io`），把防卡死、零 Token 断点恢复、Wave 并行、反借口铁律与“摘要叙事张力 + 数学推导厚度 + 参数文献依据 + 精简附录”全部压进 56 行极简协议与 5 个有完整 E2E 测试与 CI 保障的 Python 脚本。**
 
 ---
 
@@ -46,23 +46,26 @@
 
 ---
 
-## 二、 七大核心亮点（v2.0 实质学术力 + 工程防呆双均衡）
+## 二、 八大核心亮点（v2.1 实质学术力 × 高星工作流工程范式）
 
-### 0. 最高优先级原则（Rule #0）：以赛题要求、官方规则与问题本身为最大优先
+### 0. 最高优先级原则（Rule #0）与 `agentskills.io` CSO 触发规范
 - **`00_problem/` 绝对压倒一切通用默认**：无论是正文与附录的分开页限、纯黑白排版还是彩色要求、支撑包是否禁止附带原题原始数据，还是某道小问指定的指标口径，**均以 `00_problem/` 实时提取规则为最高准绳**。
+- **CSO 触发型 Frontmatter（防跳过正文陷阱）**：借鉴 `obra/superpowers` 与 `agentskills.io` 规范，`SKILL.md` 的 YAML `description` 仅写中英双语触发条件（`MCM/ICM`、`CUMCM`、`APMCM`、`数模竞赛`、`MM Step 1–6`、`MM Catchup`、`MM Compound`），**绝不在摘要中剧透内部流程**，避免模型偷懒跳过协议正文；并配备完整 `license` / `compatibility` / `metadata.version`。
 - **`Prompt Sub-Question & Requirement Traceability Checklist`**：在 `00_plan.md` 强制建立“题面明示/隐含子问题 → 模型/指标 → 正文小节 → 核验状态”全链路对照表，防止沉迷工程自证而跑偏或漏答核心赛题。
 
-### 1. 旗舰思考 × 主力执行 × 旗舰审查（零负担 `MM Step 1–6` 一行切换 + `Gate R` 写前总审）
-- **旗舰 `[F]` 零负载裸跑**：`MM Step 1` 与 `MM Step 4` **不加载任何额外参考文件**，只看 43 行 `SKILL.md`，彻底释放原厂高智商。
-- **双支柱 `Gate R` 写前总审**：在动笔写论文前同步审计**数学实质与文献依据**（每问第一性原理推导、分析性质/可识别性、3 级参数溯源）与**统计/代码保真度**（同协议嵌套 CV、单源超参传递、边界反例与同刻不动点重检）。
+### 1. 旗舰思考 × Wave 并行执行 × 三透镜红队审查（零负担 `MM Step 1–6`）
+- **旗舰 `[F]` 零负载裸跑**：`MM Step 1` 与 `MM Step 4` **不加载任何额外参考文件**，只看 56 行 `SKILL.md`，彻底释放原厂高智商。
+- **Step 3 Wave 分波并行 & 独立文件归属（借鉴 GSD）**：在 `00_plan.md` Sec. 5 按依赖波次（`W0` EDA → `W1` 主升级/基线对比 → `W2` 互不冲突的消融/压力/时间切分并行扫描 → `W3` 同步指标与出图）划分独立脚本与指标文件，支持干净上下文子 Agent 并行执行，每过一波即做一次原子 `git commit`。
+- **三透镜独立对抗审查（借鉴 `compound-engineering`）**：`Gate R`（Step 4）与 `Gate W-Audit`（Step 6）按 **Lens A 题面与赛规 / Lens B 数学推导与参数溯源 / Lens C 复现统计与 PDF 视觉工艺** 三条正交视角审查（支持只读子 Agent 并行，或单会话分轮隔离），杜绝“自己夸自己过关”。
 
-### 2. O(1) 分层接力记忆：跨模型切换不失忆、不爆上下文
+### 2. O(1) 分层接力记忆与零 Token 断点恢复：跨模型切换不失忆、不爆上下文
 | 温度层 | 文件 | 读写规则 | 为什么永远不膨胀？ |
 | :--- | :--- | :--- | :--- |
 | **热层 (HOT)** | `handoff.md` | **每次切模型唯一必读文件** | **默认硬上限 ≤ 80 行（支持 `--max-lines`），每次交接直接覆写**，并由 `audit_paper.py --check-handoff` 校验行数、禁贴代码块与指针真实性。 |
-| **基准层 (CANONICAL)** | `00_plan.md` | 按需读对应小节 | 存动态提取赛制红线（`--plan` 硬拦截未清除占位符）、**题面问题对照清单**、`Q1→Qn` **数学推导主脊**、**3 级参数/权重溯源表**、统一符号表与门禁状态。 |
-| **冷层 (COLD)** | `01_log.md` | **默认绝不加载**（只追加） | 存 EDA 统计细节、**真实文献 DOI/URL 与数据出处**、废弃路线与熔断档案，排错或写文献时按需检索。 |
-| **零拷贝指针** | `03_outputs/metrics/` & `figs/` | 仅传路径与一行指标 | 严禁把大表/代码粘进 Markdown 记忆，彻底杜绝上下文腐烂。 |
+| **基准层 (CANONICAL)** | `00_plan.md` | 按需读对应小节 | 存动态提取赛制红线（`--plan` 硬拦截未清除占位符）、**题面问题对照清单**、`Q1→Qn` **数学推导主脊**、**3 级参数/权重溯源表**、Wave 任务验收矩阵与门禁状态。 |
+| **冷层 (COLD)** | `01_log.md` | **默认绝不加载**（只追加） | 存 EDA 统计细节、**真实文献 DOI/URL 与数据出处**、熔断档案与 **赛内/赛后复用教训表（Compound）**，排错或写文献时按需检索。 |
+| **零拷贝指针 + 落盘规则** | `03_outputs/metrics/` & `figs/` | 仅传路径与一行指标 | 严禁粘贴大表/代码；借鉴 `planning-with-files` 2-Action 原则，每 2 次读数据/查文献/看图后立即将精确结论落盘至 `01_log.md`/`00_plan.md`。 |
+| **零 Token 恢复 & 倒推门禁** | [session_catchup.py](./.agents/skills/math-modeling-frontier/scripts/session_catchup.py) | 崩溃/压缩/交接前运行 | 0.2 秒扫磁盘与 `git status` 输出 O(1) 现状面板；`--gate 1..6` 按**目标倒推（Goal-Backward）**校验真实磁盘产物与新鲜度，未达标返回退出码 `2`。 |
 
 ### 3. 四大实质写作与推导硬校准（告别“高工程分、低学术观感”）
 经过 9 轮真题盲审打磨，v2.0 在 [writing.md](./.agents/skills/math-modeling-frontier/references/writing.md)、[audit.md](./.agents/skills/math-modeling-frontier/references/audit.md) 与 [audit_paper.py](./.agents/skills/math-modeling-frontier/scripts/audit_paper.py) 中同步落地四项实质标准（**Stage 2 自动信号 + 5 轴评分表**）：
@@ -71,29 +74,31 @@
 3. **权重与物理参数 3 级文献溯源（`PARAM-GROUND` / `[UNGROUNDED_PARAM_WEIGHT]`）**：严禁无依据的魔数公式（如手拍指数或任意效用权重）；所有权重与物理参数必须明确标定为 **Tier 1 数据识别**（MLE/CV/CRITIC 附 SE/CI）、**Tier 2 物理定律/真实文献引用**（`\cite{...}` 记录于 `01_log.md`）或 **Tier 3 边界情景先验**（附带单纯形/敏感性扫面证明排序不变性）。
 4. **精简策划型 PDF 附录（`APP-LEAN` / `[APPENDIX_BLOAT]` / `[APPENDIX_BOILERPLATE_CODE]`）**：PDF 附录默认精选 **1 页复现清单 + 扩展证明/表 + 核心建模求解模块**（除非 `00_problem/` 明示要求全源码附入论文）；将 `build_report.py`、`plot_style.py`、`package_support.py`、`audit_paper.py` 等工程脚手架与完整可运行工程留在独立 **支撑包 ZIP**（并按赛规剔除官方原题与原始数据）。
 
-### 4. 防卡死双保险 & 同源“零手抄”同步
-- **全题 Baseline 先行 + 3-Attempt 熔断**：全题端到端贯通前禁止单问死磕；连续 3 次根因修复失败立即交回 `[F]` 按 `L1 精确解 → L2 机理近似 → L3 解析/MC 区间` 降级。
+### 4. 3-Strike 根因阶梯、反借口铁律与 `AUTO-FIX / ASK` 分流
+- **3-Strike 根因调试阶梯 + 赛内复利**：全题 Baseline 贯通前禁止单问死磕；排错严禁原地微调复试（**Strike 1** 最小复现+单点根因修复 → **Strike 2** 结构/算法换道 → **Strike 3** 审视数据/模型前提与小规模解析校验 → **禁止第 4 次**，交回 `[F]` 按 `L1 → L2 → L3` 降级），并将根因沉淀进 `handoff.md` 的 `Do-Not-Repeat` 与 `01_log.md` 复用教训表。
+- **证据优先铁律 & 5 条反借口对照表（借鉴 `superpowers`）**：`IDENTIFY → RUN fresh → READ full output & exit code → CITE artifact → PASS`，当场拦截“只改了一行不用重跑审计 / Baseline 太简单直接跳过 / 这个权重是常识不用引用 / 上一轮说过了”等高频偷懒话术。
+- **机械直修 vs. 人工升级分流 + 破坏性命令防线（借鉴 `gstack`）**：`sync_metrics` 同步、图例重叠、CSV BOM、断链等机械问题直接 `AUTO-FIX` 并重验；选题、Strike-3 降级、核心权重/范围取舍与 `<8h` 压缩交付则给出 A/B/C 权衡请求确认。严禁 `git reset --hard` 或无副本修改已封存交付物。
 - **单源配置 & 零手抄同步**：超参调优结果从唯一配置源传遍所有重抽样（禁静默回退默认值）；[sync_metrics.py](./.agents/skills/math-modeling-frontier/scripts/sync_metrics.py) 自动生成 `generated_metrics.tex`（全深度数组 `NaN/Inf` 校验 + 中文键唯一 ASCII 宏）与 Booktabs 三线表，配合 `audit_paper.py` 新鲜度/孤儿表门禁彻底杜绝旧数漂移。
 
 ### 5. 大刊科研审美 & 纯黑正式竞赛排版双模态
 - **默认正式竞赛纯黑学术排版（`DOCUMENT_PALETTE_MONOCHROME`）**：正文/Word/TeX 默认纯黑 `#000000` 字体与 Booktabs 三线表、纯白 `#FFFFFF` 底色，零装饰色块；交互式 HTML 看板或现代技术报告可选用 `DOCUMENT_PALETTE`（Charcoal-Ink + Oxford Slate-Navy）。
 - **图件代码防重叠（`plot_style.py`）**：坐标轴/刻度/面板字母统一纯黑 `#000000`，内置 `plot_with_ci()`、`plot_delta_bars()`、`plot_tornado()`、`plot_diverging_heatmap()`、`plot_pipeline_diagram()`、`group_close_points()`，且 `check_figure_layout()` 自动检测 **图例越界裁剪与标注撞图例**。
 
-### 6. 实战淬炼的自动化红队与真 LaTeX 编译 CI（v2.0 实战增强）
+### 6. 实战淬炼的自动化红队与真 LaTeX 编译 CI（v2.1 实战增强）
 - **`--body-start-page` & `--max-appendix-pages` + 附录代码段豁免**：按正式竞赛规范精准区分封面/目录/正文/附录页码；自动识别附录源码清单页并仅豁免源码页面的 `[PDF_UNRENDERED_LATEX]` 检查（正文与散文公式保持 100% 零漏网扫描，且全本缺字 `\ufffd` 照查不误）。
-- **AST 级核验器审计 + 原数据防篡改封条**：用 Python `ast` 遍历核查 `verify.py` 中所有跨行 `zip(...)` 是否显式带 `strict=True` 或使用 `zip_longest`；`--verify-raw` 校验 `00_problem/` 与 `01_data/raw/` SHA-256 不可变封条；`--check-csv --strict-csv` 拦截 BOM、`NaN/Inf`、重复复合键与小数位数漂移；`--check-html` 审计离线看板 JSON 有限性与 JS 语法；`--render-pdf` 逐页光栅化供多模态肉眼终审。
-- **全链路 CI（Ubuntu 真编 `pdflatex` + Windows 矩阵）**：[tests/test_e2e_pipeline.py](./tests/test_e2e_pipeline.py) 覆盖 14 组端到端正反用例。
+- **AST 级核验器审计 + 原数据防篡改封条 + 目标倒推门禁**：用 Python `ast` 遍历核查 `verify.py` 中所有跨行 `zip(...)` 是否显式带 `strict=True` 或使用 `zip_longest`；`--verify-raw` 校验 `00_problem/` 与 `01_data/raw/` SHA-256 不可变封条；`--check-csv --strict-csv` 拦截 BOM、`NaN/Inf`、重复复合键与小数位数漂移；`--check-html` 审计离线看板 JSON 有限性与 JS 语法；`--render-pdf` 逐页光栅化供多模态肉眼终审；`session_catchup.py --gate 1..6` 提供跨会话确定性进度门禁。
+- **全链路 CI（Ubuntu 真编 `pdflatex` + Windows 矩阵）**：[tests/test_e2e_pipeline.py](./tests/test_e2e_pipeline.py) 覆盖 15 组端到端正反用例（含 `SKILL.md` CSO 契约与 6 级倒推门禁自检）。
 
 ---
 
 ## 三、 横向对比
 
-| 维度 | 直接裸跑顶级模型 | 传统重型数模 Skill | `math-modeling-frontier` v2.0 |
+| 维度 | 直接裸跑顶级模型 | 传统重型数模 Skill | `math-modeling-frontier` v2.1 |
 | :--- | :--- | :--- | :--- |
-| **规则优先级与建模自由度** | 0 约束，易漏答核心小问 | 数千行 SOP + 套路表，锁死上限 | **Rule #0 赛题/规则压倒一切 + 43 行极简协议**，旗舰思考期零参考负载 |
+| **规则优先级与建模自由度** | 0 约束，易漏答核心小问 | 数千行 SOP + 套路表，锁死上限 | **Rule #0 赛题/规则压倒一切 + 56 行极简协议 + CSO 触发**，旗舰思考期零参考负载 |
 | **实质学术深度与叙事张力** | 易写流水账或魔数拍脑袋 | 堆砌套话，缺严格证明 | **4 拍摘要 + 4 步推导弧线 + 3 级参数文献溯源 + 精简策划型附录** |
-| **切模型记忆与卡壳容错** | 上下文腐烂、死磕单题 | 粘贴大段日志爆窗口 | **O(1) `handoff.md`（≤80 行校验）+ `MM Step 1–6` + 3-Attempt 熔断** |
-| **数据一致性与红队终审** | 手抄旧数、匿名/排版踩雷 | 无测试无 CI，正则易误报 | **零手抄宏/表同步 + 分页限/AST/HTML/PDF 逐页渲染 + 5 轴终审表** |
+| **切模型记忆与防卡死机制** | 上下文腐烂、死磕单题 | 粘贴大段日志爆窗口 | **O(1) `handoff.md` + `session_catchup.py` 零 Token 恢复/倒推门禁 + Wave 并行 + 3-Strike 阶梯** |
+| **数据一致性与红队终审** | 手抄旧数、偷懒跳过重验 | 无测试无 CI，正则易误报 | **零手抄宏/表同步 + 证据优先铁律/反借口表 + 三透镜红队 + 15 组 CI E2E 测试** |
 
 ---
 
@@ -102,19 +107,20 @@
 ```text
 .
 ├── .github/workflows/ci.yml                             # GitHub Actions 跨平台 CI（Ubuntu + Windows, Py3.11/3.12）
-├── tests/test_e2e_pipeline.py                           # 全链路自动化测试（14 组正反用例 + 真 LaTeX 编译）
+├── tests/test_e2e_pipeline.py                           # 全链路自动化测试（15 组正反用例 + CSO 契约 + 真 LaTeX 编译）
 ├── assets/                                              # README 实拍效果图（均由内置 plot_style.py 生成）
 ├── .agents/skills/math-modeling-frontier/
-│   ├── SKILL.md                                         # [43行] 主控：Rule #0、双层角色、O(1) 接力、MM Step 1–6、6 条底线
+│   ├── SKILL.md                                         # [56行] 主控：CSO 触发、Rule #0、O(1) 接力、Wave 并行、3-Strike 与反借口铁律
 │   ├── references/
-│   │   ├── visual.md                                    # [11行] 仅 Step 3 加载：Nature/Science 纯黑坐标与图例防撞规范
-│   │   ├── writing.md                                   # [46行] 仅 Step 5 加载：Rule #0、4 拍摘要、推导弧线、3 级参数溯源、精简附录
-│   │   └── audit.md                                     # [38行] 仅 Step 6 加载：独立两阶段红队终审 + 5 轴实质评分表
+│   │   ├── visual.md                                    # [11行] 仅 Step 3 加载：Nature/Science 纯黑坐标、图例防撞与 PNG 落盘核查
+│   │   ├── writing.md                                   # [47行] 仅 Step 5 加载：Rule #0、4 拍摘要、推导弧线、3 级参数溯源、精简附录
+│   │   └── audit.md                                     # [41行] 仅 Step 6 加载：三透镜独立两阶段红队终审 + 5 轴评分表 + AUTO-FIX/ASK 分流
 │   └── scripts/
-│       ├── init_project.py                              # 一键建目录、Rule #0 问题对照表、参数溯源表、O(1) 记忆与 raw 封条
+│       ├── init_project.py                              # 一键建目录、Rule #0 问题对照表、Wave 验收矩阵、复利教训表与 raw 封条
+│       ├── session_catchup.py                           # v2.1 新增：零 Token 断点恢复面板、Git 脏树检测与 Goal-Backward Gates 1–6
 │       ├── plot_style.py                                # Nature/Science 绘图、纯黑单色/看板双色板、图例防撞与散点聚类原语库
 │       ├── sync_metrics.py                              # JSON/CSV → LaTeX 数值宏与 Booktabs 三线表零手抄同步（全深度禁 NaN）
-│       └── audit_paper.py                               # v2.0 终审：正文/附录分页限、AST zip 校验、Stage 2 实质信号与 PDF 转 PNG
+│       └── audit_paper.py                               # v2.1 终审：正文/附录分页限、AST zip 校验、Stage 2 实质信号与 PDF 转 PNG
 ├── LICENSE
 └── README.md
 ```
@@ -146,12 +152,16 @@ python -m unittest discover -s tests -v
 
 | 步骤 | 推荐模型 | 1 行启动口令（直接复制） | 自动行为与门禁 |
 | :--- | :--- | :--- | :--- |
-| **Step 0→1** | `[F]` 旗舰 | `使用 math-modeling-frontier 执行 MM Step 1（先初始化并从 00_problem/ 提取最新规则）` | 提规、建问题对照表、EDA、推导主脊与参数溯源 → 停在 **Gate M** |
-| **Step 2** | `[W]` 主力 | `使用 math-modeling-frontier 执行 MM Step 2` | 读 `handoff.md` → 清洗、单源配置与全题 Baseline → 校验过 **Gate P1** |
-| **Step 3** | `[W]` 主力 | `使用 math-modeling-frontier 执行 MM Step 3` | 加载 `visual.md` → 同协议消融/灵敏度 + `sync_metrics.py` + 大刊终图过 **Gate P2** |
-| **Step 4** | `[F]` 旗舰 | `使用 math-modeling-frontier 执行 MM Step 4` | 零参考负载双支柱总审 → 核查题面覆盖、推导厚度、文献溯源与边界 → **Gate R** |
-| **Step 5** | `[W]`/`[F]` | `使用 math-modeling-frontier 执行 MM Step 5` *(新开干净窗口)* | 仅加载 `writing.md` → 4 拍摘要 + 推导正文 + 精简附录 + 单源构建 PDF |
-| **Step 6** | `[F]` 旗舰 | `使用 math-modeling-frontier 执行 MM Step 6` *(另开只读窗口/换另一旗舰)* | 仅加载 `audit.md` → `audit_paper.py`（逐页转 PNG）→ Stage 1 + 5 轴 Stage 2 |
+| **断点恢复** | 任意 | `使用 math-modeling-frontier 执行 MM Catchup` | 零 Token 运行 `session_catchup.py .` → 扫 `handoff.md`、`00_plan.md`、磁盘产物与 `git status` |
+| **Step 0→1** | `[F]` 旗舰 | `使用 math-modeling-frontier 执行 MM Step 1（先初始化并从 00_problem/ 提取最新规则）` | 提规、建问题对照表、EDA、推导主脊与 Wave 验收表 → 过 `--gate 1` 停在 **Gate M** |
+| **Step 2** | `[W]` 主力 | `使用 math-modeling-frontier 执行 MM Step 2` | 读 `handoff.md` → 清洗、单源配置与全题 Baseline → 过 `--gate 2` + 原子提交 **Gate P1** |
+| **Step 3** | `[W]` 主力 | `使用 math-modeling-frontier 执行 MM Step 3` | 加载 `visual.md` → Wave 1/2/3 分波并行消融、同步与出图 → 过 `--gate 3` 达 **Gate P2** |
+| **Step 4** | `[F]` 旗舰 | `使用 math-modeling-frontier 执行 MM Step 4` | 零参考负载三透镜总审 → 核查题面覆盖、推导厚度、文献溯源与边界 → `--gate 4` **Gate R** |
+| **Step 5** | `[W]`/`[F]` | `使用 math-modeling-frontier 执行 MM Step 5` *(新开干净窗口)* | 仅加载 `writing.md` → 4 拍摘要 + 推导正文 + 精简附录 + 单源构建 PDF → `--gate 5` |
+| **Step 6** | `[F]` 旗舰 | `使用 math-modeling-frontier 执行 MM Step 6` *(另开只读窗口/换另一旗舰)* | 仅加载 `audit.md` → `audit_paper.py` + `--gate 6` → 三透镜 Stage 1 + 5 轴 Stage 2 封存 |
+| **赛后复利** | `[F]` 旗舰 | `使用 math-modeling-frontier 执行 MM Compound` *(可选)* | 将 `01_log.md` 与 Step 6 经验沉淀为跨赛复用检查项，越打越快越稳 |
+
+> **可选自动化 Hook（Claude Code / Cursor / Antigravity）**：可直接将 `python <SKILL_DIR>/scripts/session_catchup.py .` 配到 `SessionStart` 钩子，或将 `python <SKILL_DIR>/scripts/session_catchup.py . --gate <N>` 配到阶段完成检查，实现崩溃/压缩后自动零 Token 恢复。
 
 ---
 

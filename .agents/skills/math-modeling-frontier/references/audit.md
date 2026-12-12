@@ -1,9 +1,10 @@
 # Step 6 Spec: Independent Two-Stage Red-Team Audit & Substantive Scorecard
 
-> **Supreme Precedence & Isolation**: Official contest rules, prompt sub-questions, and deliverable specs in `00_problem/` (captured in `00_plan.md` Sec. 0) ALWAYS take top priority over generic preferences below (generic Stage 2 cues like `APPENDIX_BLOAT` or monochrome default yield when `00_problem/` explicitly mandates otherwise). Run ONLY in a fresh read-only Flagship session (prefer a different model from the drafter). Snapshot workspace SHA-256 hashes first and run replay/perturbation probes in an isolated temp copy so sealed files stay untouched. Zero praise; do not rewrite healthy prose.
+> **Supreme Precedence, Isolation & Evidence Law**: Official contest rules, prompt sub-questions, and deliverable specs in `00_problem/` (captured in `00_plan.md` Sec. 0) ALWAYS take top priority over generic preferences below (generic Stage 2 cues like `APPENDIX_BLOAT` or monochrome default yield when `00_problem/` explicitly mandates otherwise). Run ONLY in a fresh read-only Flagship session (prefer a different model from the drafter). Snapshot workspace SHA-256 hashes first and run replay/perturbation probes in an isolated temp copy so sealed files stay untouched. **Iron Law**: Never mark any Stage or Axis `PASS` without fresh command output, exit code `0`, and direct artifact/page inspection in this session. Zero praise; do not rewrite healthy prose.
 
-## Pre-Step: Deterministic Scan & PDF Page Rasterization
+## Pre-Step: Deterministic Scan, Goal-Backward Gate & PDF Rasterization
 ```bash
+python <SKILL_DIR>/scripts/session_catchup.py . --gate 6 --paper <PAPER_PATH> --pdf 04_paper/main.pdf
 python <SKILL_DIR>/scripts/audit_paper.py <PAPER_PATH> \
   --plan 00_plan.md --verify-raw . \
   --metrics-dir 03_outputs/metrics --figs-dir 03_outputs/figs \
@@ -13,6 +14,8 @@ python <SKILL_DIR>/scripts/audit_paper.py <PAPER_PATH> \
   [--body-start-page <N>] [--max-pages <N>] [--max-appendix-pages <M>] \
   [--check-html <HTML_PATH>] --ban-terms "<optional school/name terms>"
 ```
+
+> **3-Lens Read-Only Execution Mode**: Run the checks below across **3 orthogonal read-only lenses** (in parallel read-only subagents if supported, or as 3 isolated passes): **Lens A (Prompt & Official Rules)** = Stage 1.0 & 1.5; **Lens B (Math & Parameter Provenance)** = Stage 1.2 & Stage 2 `MATH-DEPTH`/`PARAM-GROUND`; **Lens C (Numerics, PDF & Craft)** = Stage 1.1/1.3/1.4 & Stage 2 `ABS-ARC`/`APP-LEAN`/`D1-D5`. Merge findings before issuing final verdict.
 
 ## Stage 1: Prompt Compliance, Hard Facts, Fidelity & Rendered PDF (HARD GATE)
 Any failure triggers **`STAGE 1 FAIL`**—STOP immediately without entering Stage 2 and list blocking fixes:
@@ -34,5 +37,5 @@ Score all **5 mandatory axes** (`PASS` / `REVISE`)—flagging ANY automated Stag
 4. **`APP-LEAN` (Lean Curated Appendix)**: Is the PDF appendix concise (`<= 1.5×` body pages), containing manifest/proofs/core modeling code only (zero `build_report.py`/`plot_style.py`/`package_support.py` boilerplate)?
 5. **`D1-D5` / `SLOP` / `FIG-TBL` (Prose, Visual & Monochrome Craft)**: Clean non-defensive prose, zero AI clichés, Booktabs 3-line tables, clean monochrome typography (when formal contest requires), and unclipped figures.
 
-Output the **5-Axis Scorecard** (`Axis | Verdict (PASS/REVISE) | Concrete Finding`) AND the **Minimal-Surgery Diff Table**:
-`Location | Code (ABS-ARC/MATH-DEPTH/PARAM-GROUND/APP-LEAN/D1-D5/SLOP/FIG-TBL) | Original | Surgical Replacement`
+Output the **5-Axis Scorecard** (`Axis | Verdict (PASS/REVISE) | Concrete Finding`) AND the **Minimal-Surgery Diff Table** (tagging every finding `AUTO-FIX` for mechanical repairs or `ASK` for modeling/scope judgments):
+`Location | Code (ABS-ARC/MATH-DEPTH/PARAM-GROUND/APP-LEAN/D1-D5/SLOP/FIG-TBL) | Triage (AUTO-FIX/ASK) | Original | Surgical Replacement`

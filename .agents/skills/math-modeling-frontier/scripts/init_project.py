@@ -185,6 +185,7 @@ def main() -> int:
 
 ## Next Session Trigger (Copy 1 Line Into Next Model)
 `使用 math-modeling-frontier 执行 MM Step 1`
+*(After crash/compaction, run `python <SKILL_DIR>/scripts/session_catchup.py .` first; verify `--gate 1` before handing off.)*
 """
 
     plan_md = f"""# 00_plan.md — Canonical Rules, Prompt Traceability, Math Spine & Gates (Read On Demand)
@@ -245,14 +246,14 @@ def main() -> int:
 | :--- | :--- | :--- | :--- |
 | $t$ | Time index | - | Sec. 3 |
 
-## 5. Experiment Duty Matrix
-| Exp | Duty | Design / Sweep | Metric Pointer (`03_outputs/metrics/`) | Fig / Table |
-| :--- | :--- | :--- | :--- | :--- |
-| E1 | Premise & Relaxation Bounds | Conservation / VIF / open cross-period bounds | `eda_diagnostics.json` | Fig. 1 / Tab. 1 |
-| E2 | Two-Tier Baseline vs. Proposed | Naive + strong greedy + bootstrap & MC intervals | `model_comparison.json` | Tab. 2 / Fig. 3 |
-| E3 | 1-Flag-1-Mechanism Ablation | Single-factor switches + counterfactual toggle-off | `ablation.json` | Tab. 2 |
-| E4 | Stress (±5%, ±10%) & Frontiers | Parameter/delay shocks + priority/Pareto ranking | `sensitivity.json`, `pareto_sweep.json` | Fig. 4 / Fig. 5 |
-| E5 | Chronological & Tamper Audit | Lock-then-replay + prefix causality + state/tamper probes | `chronological.json`, `audit_probes.json` | Tab. 4 / App. |
+## 5. Experiment Duty Matrix (Wave-Organized & Atomic Verify Contracts)
+| Wave | Exp | Duty | Files Owned (`02_src/` -> `03_outputs/metrics/`) | Verify Cmd / Done Criteria | Fig / Table |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| W0 | E1 | Premise & Relaxation Bounds | `eda_diagnostics.json` | Schema/conservation assertions exit 0 | Fig. 1 / Tab. 1 |
+| W1 | E2 | Two-Tier Baseline vs. Proposed | `model_comparison.json` | Identical nested-CV + CI bounds finite | Tab. 2 / Fig. 3 |
+| W2 | E3 | 1-Flag-1-Mechanism Ablation | `ablation.json` | Orthogonal toggle-off deltas reproducible | Tab. 2 |
+| W2 | E4 | Stress (±5%, ±10%) & Frontiers | `sensitivity.json`, `pareto_sweep.json` | Ranking stability & Pareto non-dominance | Fig. 4 / Fig. 5 |
+| W2 | E5 | Chronological & Tamper Audit | `chronological.json`, `audit_probes.json` | `verify.py` exit 0 + cold-start replay | Tab. 4 / App. |
 """
 
     log_md = f"""# 01_log.md — Cold Archival Ledger (Append-Only — NEVER Preload Into Normal Turns)
@@ -269,6 +270,11 @@ def main() -> int:
 | Timestamp | Sub-Problem | Root Cause | Attempts (#1-#3) | Pivot (`L2`/`L3`) | Positive Paper Framing |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | - | - | - | - | - | - |
+
+## 4. Reusable Lessons & Gotchas (Intra-Contest & Post-Contest Compound)
+| Timestamp | Failure Mode / Trigger | Root Cause | Preventive Rule (`Do-Not-Repeat`) |
+| :--- | :--- | :--- | :--- |
+| - | - | - | - |
 """
 
     gitignore = """# Python
