@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-End-to-end test suite for math-modeling-frontier v2.1 scripts:
+End-to-end test suite for math-modeling-frontier v2.2 scripts:
   - init_project.py (O(1) workspace + Prompt Traceability + Parameter Provenance + Wave Duty Matrix + SHA-256 raw seal)
-  - session_catchup.py (O(1) crash/compaction recovery, dirty-git guard, goal-backward Gates 1-6)
+  - session_catchup.py (O(1) crash/compaction recovery, --refresh-handoff self-heal, --compound digest, dirty-git guard, goal-backward Gates 1-6)
+  - package_support.py (byte-reproducible blind-clean Support ZIP builder with raw SHA-256 exclusion & size cap)
   - plot_style.py (headless Agg backend + monochrome palette + legend collision guard + group_close_points + plot_delta_bars)
   - sync_metrics.py (Chinese/Unicode unique macros, collision abort, deep-array NaN guard, BOM tolerance, orphan pruning, manifest)
   - audit_paper.py (missing-artifact hard fail, failed PDF render hard fail,
@@ -30,6 +31,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 
 import matplotlib
@@ -44,6 +46,7 @@ PLOT_SCRIPT = SCRIPTS_DIR / "plot_style.py"
 SYNC_SCRIPT = SCRIPTS_DIR / "sync_metrics.py"
 AUDIT_SCRIPT = SCRIPTS_DIR / "audit_paper.py"
 CATCHUP_SCRIPT = SCRIPTS_DIR / "session_catchup.py"
+PACKAGE_SCRIPT = SCRIPTS_DIR / "package_support.py"
 SKILL_DIR = REPO_ROOT / ".agents" / "skills" / "math-modeling-frontier"
 
 
@@ -614,7 +617,7 @@ Unfortunately, the stationary kernel is merely valid within $\pm 10\%$ perturbat
         res_pass = run_py(AUDIT_SCRIPT, *audit_args)
         self.assertEqual(res_pass.returncode, 0, res_pass.stdout + res_pass.stderr)
         self.assertIn("RESULT: AUTOMATED CHECKS PASS.", res_pass.stdout)
-        self.assertIn("CLEAN (0 prose triggers", res_pass.stdout)
+        self.assertIn("CLEAN (0 prose/substantive triggers", res_pass.stdout)
         rendered_pngs = sorted(render_dir.glob("page*.png"))
         self.assertGreaterEqual(len(rendered_pngs), 1)
         self.assertGreater(rendered_pngs[0].stat().st_size, 5000)
@@ -1343,7 +1346,7 @@ Unfortunately, the stationary kernel is merely valid within $\pm 10\%$ perturbat
         self.assertIn("name: math-modeling-frontier", fm)
         self.assertIn("license: MIT", fm)
         self.assertIn("compatibility:", fm)
-        self.assertIn('version: "2.1"', fm)
+        self.assertIn('version: "2.2"', fm)
         m_desc = re.search(r"description:\s*>-\n((?:\s+.*\n)+)", fm)
         self.assertIsNotNone(m_desc, "SKILL.md frontmatter missing multiline description")
         desc = " ".join(ln.strip() for ln in m_desc.group(1).splitlines())
@@ -1515,6 +1518,179 @@ Unfortunately, the stationary kernel is merely valid within $\pm 10\%$ perturbat
             )
             res_clean_git = run_py(CATCHUP_SCRIPT, str(self.root), "--gate", "6", "--strict-git")
             self.assertEqual(res_clean_git.returncode, 0, res_clean_git.stdout)
+
+    def test_16_v22_support_zip_bibtex_macro_wiring_monochrome_and_compound(self) -> None:
+        # 1. Monochrome journal figure cycle in plot_style.py
+        sys.path.insert(0, str(SCRIPTS_DIR))
+        try:
+            import plot_style as ps
+        finally:
+            if str(SCRIPTS_DIR) in sys.path:
+                sys.path.remove(str(SCRIPTS_DIR))
+
+        ps.apply_academic_style("en", monochrome=True)
+        cycle_colors = [d["color"] for d in ps.mpl.rcParams["axes.prop_cycle"]]
+        self.assertEqual(cycle_colors, ps.JOURNAL_COLORS_MONOCHROME)
+        fig_bw, ax_bw = ps.create_journal_fig(1, 1, width="single", height=2.0)
+        ax_bw.plot([0, 1], [0, 1], label="S1")
+        ax_bw.plot([0, 1], [1, 0], label="S2")
+        ps.style_axis(ax_bw, "x", "y", "Monochrome Test")
+        bw_dir = self.root / "03_outputs" / "figs"
+        pdf_bw, png_bw = ps.save_fig(fig_bw, "mono_test", out_dir=str(bw_dir))
+        self.assertTrue(pdf_bw.is_file() and png_bw.is_file())
+        ps.apply_academic_style("en", monochrome=False)
+
+        # 2. Scaffold project + seal raw files + sync metrics
+        self.assertEqual(run_py(INIT_SCRIPT, str(self.root)).returncode, 0)
+        self._write_confirmed_plan(self.root / "00_plan.md")
+        raw_secret = "id,secret_val\n1,99999\n"
+        (self.root / "00_problem" / "rules.txt").write_text("Official contest rules.", encoding="utf-8")
+        (self.root / "01_data" / "raw" / "official_raw.csv").write_text(raw_secret, encoding="utf-8")
+        self.assertEqual(run_py(INIT_SCRIPT, str(self.root), "--lock-raw").returncode, 0)
+
+        (self.root / "01_data" / "clean" / "clean.csv").write_text("id,val\n1,2.0\n", encoding="utf-8")
+        (self.root / "02_src" / "solver.py").write_text("print('clean solver')\n", encoding="utf-8")
+        # Sneaky renamed copy of raw data inside 02_src/ (identical SHA-256!)
+        sneaky_copy = self.root / "02_src" / "copied_input.csv"
+        sneaky_copy.write_text(raw_secret, encoding="utf-8")
+
+        metrics_dir = self.root / "03_outputs" / "metrics"
+        paper_dir = self.root / "04_paper"
+        (metrics_dir / "summary.json").write_text('{"rmse": 0.314}', encoding="utf-8")
+        self.assertEqual(
+            run_py(SYNC_SCRIPT, "--metrics-dir", str(metrics_dir), "--paper-dir", str(paper_dir)).returncode, 0
+        )
+
+        # 3. BibTeX closure & \Val* macro wiring checks
+        tex_path = paper_dir / "main.tex"
+        # (a) Missing declared refs.bib + undefined \ValSummaryOldKey + missing \input{generated_metrics.tex}
+        tex_path.write_text(
+            "\\documentclass{article}\n\\begin{document}\n"
+            "RMSE is \\ValSummaryRmse{} and old is \\ValSummaryOldKey{} \\cite{smith2024}.\n"
+            "\\bibliography{refs}\n\\end{document}\n",
+            encoding="utf-8",
+        )
+        res_bib_macro_fail = run_py(AUDIT_SCRIPT, str(tex_path), "--metrics-dir", str(metrics_dir))
+        self.assertEqual(res_bib_macro_fail.returncode, 2)
+        self.assertIn("MISSING_BIB_FILE", res_bib_macro_fail.stdout)
+        self.assertIn("UNDEFINED_METRIC_MACRO", res_bib_macro_fail.stdout)
+        self.assertIn("MISSING_METRICS_INPUT", res_bib_macro_fail.stdout)
+
+        # (b) Create refs.bib with smith2024, but cite typo2099 -> BROKEN_CITE
+        (paper_dir / "refs.bib").write_text(
+            "@article{smith2024,\n  title={Acoustic Decay},\n  author={Smith, J.},\n  year={2024}\n}\n",
+            encoding="utf-8",
+        )
+        tex_path.write_text(
+            "\\documentclass{article}\n\\input{generated_metrics.tex}\n\\begin{document}\n"
+            "RMSE is \\ValSummaryRmse{} \\cite{smith2024,typo2099}.\n"
+            "\\bibliography{refs}\n\\end{document}\n",
+            encoding="utf-8",
+        )
+        res_cite_typo = run_py(AUDIT_SCRIPT, str(tex_path), "--metrics-dir", str(metrics_dir))
+        self.assertEqual(res_cite_typo.returncode, 2)
+        self.assertIn("BROKEN_CITE", res_cite_typo.stdout)
+        self.assertNotIn("UNDEFINED_METRIC_MACRO", res_cite_typo.stdout)
+        self.assertNotIn("MISSING_METRICS_INPUT", res_cite_typo.stdout)
+
+        # (c) Fix citation key -> clean PASS
+        tex_path.write_text(
+            "\\documentclass{article}\n\\input{generated_metrics.tex}\n\\begin{document}\n"
+            "RMSE is \\ValSummaryRmse{} \\cite{smith2024}.\n"
+            "\\bibliography{refs}\n\\end{document}\n",
+            encoding="utf-8",
+        )
+        res_cite_ok = run_py(AUDIT_SCRIPT, str(tex_path), "--metrics-dir", str(metrics_dir))
+        self.assertEqual(res_cite_ok.returncode, 0, res_cite_ok.stdout)
+
+        # 4. package_support.py byte-reproducibility, raw-hash exclusion, and --check-zip audit
+        zip1 = self.root / "03_outputs" / "support_materials.zip"
+        zip2 = self.root / "03_outputs" / "support_materials_2.zip"
+        res_pkg1 = run_py(PACKAGE_SCRIPT, str(self.root), "--out", str(zip1))
+        self.assertEqual(res_pkg1.returncode, 0, res_pkg1.stdout + res_pkg1.stderr)
+        self.assertIn("Excluded raw-hash match '02_src/copied_input.csv'", res_pkg1.stdout)
+        res_pkg2 = run_py(PACKAGE_SCRIPT, str(self.root), "--out", str(zip2))
+        self.assertEqual(res_pkg2.returncode, 0)
+        self.assertEqual(zip1.read_bytes(), zip2.read_bytes(), "Support ZIP packaging must be byte-identical!")
+        zip2.unlink()
+        sneaky_copy.unlink()
+
+        with zipfile.ZipFile(zip1, "r") as zf:
+            names = set(zf.namelist())
+        self.assertIn("02_src/solver.py", names)
+        self.assertIn("01_data/clean/clean.csv", names)
+        self.assertIn("README_REPRO.md", names)
+        self.assertNotIn("handoff.md", names)
+        self.assertNotIn("00_plan.md", names)
+        self.assertNotIn("03_outputs/metrics/_sync_manifest.json", names)
+        self.assertNotIn("02_src/copied_input.csv", names)
+
+        res_zip_ok = run_py(
+            AUDIT_SCRIPT,
+            "--check-zip",
+            str(zip1),
+            "--project-root",
+            str(self.root),
+        )
+        self.assertEqual(res_zip_ok.returncode, 0, res_zip_ok.stdout)
+
+        # --max-mb / --max-zip-mb size cap enforcement
+        self.assertEqual(
+            run_py(PACKAGE_SCRIPT, str(self.root), "--out", str(zip2), "--max-mb", "0.0001").returncode, 2
+        )
+        zip2.unlink(missing_ok=True)
+        res_zip_cap = run_py(AUDIT_SCRIPT, "--check-zip", str(zip1), "--max-zip-mb", "0.0001")
+        self.assertEqual(res_zip_cap.returncode, 2)
+        self.assertIn("ZIP_OVER_SIZE_LIMIT", res_zip_cap.stdout)
+
+        # Polluted Support ZIP with handoff.md, renamed raw-hash file, and local path leak MUST hard-fail
+        bad_zip = self.root / "03_outputs" / "polluted.zip"
+        with zipfile.ZipFile(bad_zip, "w") as zf:
+            zf.writestr("handoff.md", "# leaked handoff\n")
+            zf.writestr("data/renamed_raw.csv", raw_secret)
+            zf.writestr("02_src/leak.py", 'P = r"C:\\Users\\alice\\secret.csv"\n')
+        res_bad_zip = run_py(
+            AUDIT_SCRIPT,
+            "--check-zip",
+            str(bad_zip),
+            "--project-root",
+            str(self.root),
+        )
+        self.assertEqual(res_bad_zip.returncode, 2)
+        self.assertIn("ZIP_INTERNAL_FILE_LEAK", res_bad_zip.stdout)
+        self.assertIn("ZIP_RAW_DATA_INCLUDED", res_bad_zip.stdout)
+        self.assertIn("ZIP_PATH_LEAK", res_bad_zip.stdout)
+        bad_zip.unlink()
+
+        # 5. session_catchup.py --refresh-handoff (repairs dead pointer) & --compound retrospective digest
+        handoff_path = self.root / "handoff.md"
+        handoff_path.write_text(
+            "# handoff.md\n- **Current Step**: `MM Step 3`\n- **Next Role**: `[W]`\n"
+            "## Verified Headline Facts\n- Stale pointer `03_outputs/metrics/deleted_old.json` kept note.\n"
+            "## Open Blockers / Do-Not-Repeat\n- Always verify BibTeX keys before compile.\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            run_py(AUDIT_SCRIPT, "--check-handoff", str(handoff_path), "--project-root", str(self.root)).returncode, 2
+        )
+        res_refresh = run_py(CATCHUP_SCRIPT, str(self.root), "--refresh-handoff")
+        self.assertEqual(res_refresh.returncode, 0, res_refresh.stdout + res_refresh.stderr)
+        self.assertEqual(
+            run_py(AUDIT_SCRIPT, "--check-handoff", str(handoff_path), "--project-root", str(self.root)).returncode, 0
+        )
+
+        log_path = self.root / "01_log.md"
+        log_path.write_text(
+            log_path.read_text(encoding="utf-8")
+            + "\n| 2026-12-12 | Stiff ODE | Step explosion | #1-#3 | L2 convex approx | Fast bounded solver |\n",
+            encoding="utf-8",
+        )
+        compound_md = self.root / "03_outputs" / "compound_retrospective.md"
+        res_comp = run_py(CATCHUP_SCRIPT, str(self.root), "--compound", "--compound-out", str(compound_md))
+        self.assertEqual(res_comp.returncode, 0, res_comp.stdout)
+        comp_txt = compound_md.read_text(encoding="utf-8")
+        self.assertIn("Post-Contest Compound Retrospective", comp_txt)
+        self.assertIn("Always verify BibTeX keys before compile.", comp_txt)
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@
   1. 1-page **Software, Environment & Reproducibility Manifest** (plus truthful AI usage note if required).
   2. Extended mathematical proofs, pseudocode, or compact overflow tables.
   3. **Core modeling, cleaning, solver & verification modules only** (strip plotting/typesetting/packaging boilerplate).
-  - Package the **complete** runnable codebase, scripts, and audited outputs into the **Support ZIP** (strictly excluding official raw inputs/problem PDFs if required).
+  - Package the **complete** runnable codebase, scripts, and audited outputs into the **Support ZIP** via `python <SKILL_DIR>/scripts/package_support.py . --out 03_outputs/support_materials.zip` (strictly excluding official raw inputs/problem PDFs and internal relay files unless `--include-raw` is mandated by `00_problem/`).
 
 ## 4. Academic Typography, Tables & Originality
 - **Monochrome-First Formal Paper Aesthetics**: Default formal contest PDFs/LaTeX/Word to **pure monochrome ink (`#000000` text, headings, and Booktabs `\toprule`/`\midrule`/`\bottomrule` on `#FFFFFF`, zero vertical lines `|`, zero decorative colored boxes/tints)**. Keep colorblind-safe `JOURNAL_COLORS` inside scientific figures (with `#000000` axes/labels). Reserve `DOCUMENT_PALETTE` (Charcoal-Ink & Oxford Slate-Navy) for interactive HTML dashboards or non-monochrome technical reports. Left-align text, right-align numbers with uniform decimals, **bold** best scores, embed native-sized figures at `\linewidth`.

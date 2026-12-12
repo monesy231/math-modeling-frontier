@@ -45,6 +45,14 @@ JOURNAL_COLORS: List[str] = [
     "#7570B3",  # Muted Indigo
     "#595959",  # Charcoal Slate
 ]
+JOURNAL_COLORS_MONOCHROME: List[str] = [
+    "#000000",  # Pure Black
+    "#404040",  # Dark Charcoal
+    "#737373",  # Medium Slate Gray
+    "#262626",  # Deep Graphite
+    "#8C8C8C",  # Neutral Gray
+    "#595959",  # Charcoal Slate
+]
 ACADEMIC_COLORS = JOURNAL_COLORS  # Backward-compatible alias
 JOURNAL_LINESTYLES: List[str] = ["-", "--", "-.", ":", "-", "--"]
 JOURNAL_MARKERS: List[str] = ["o", "s", "^", "D", "v", "P"]
@@ -92,12 +100,14 @@ def _pick_available_font(candidates: Sequence[str]) -> Optional[str]:
     return None
 
 
-def apply_academic_style(lang: str = "en", scale: float = 1.0) -> None:
+def apply_academic_style(lang: str = "en", scale: float = 1.0, monochrome: bool = False) -> None:
     """
     Configure global Matplotlib rcParams to Nature/Science/PNAS standards.
     Args:
         lang: "en" (Arial/Helvetica sans-serif) or "zh" (CJK clean sans-serif).
         scale: Font scale multiplier (1.0 matches 7.2in double-column native print size).
+        monochrome: If True, switch figure series cycle to pure grayscale + distinct linestyles
+            for contests strictly mandating black-and-white figures in `00_problem/`.
     """
     lang_norm = lang.lower().strip()
     if lang_norm == "zh":
@@ -177,7 +187,11 @@ def apply_academic_style(lang: str = "en", scale: float = 1.0) -> None:
         # Lines & palette
         "lines.linewidth": 1.6,
         "lines.markersize": 4.4,
-        "axes.prop_cycle": cycler(color=JOURNAL_COLORS),
+        "axes.prop_cycle": (
+            cycler(color=JOURNAL_COLORS_MONOCHROME) + cycler(linestyle=JOURNAL_LINESTYLES)
+            if monochrome
+            else cycler(color=JOURNAL_COLORS)
+        ),
     })
 
 

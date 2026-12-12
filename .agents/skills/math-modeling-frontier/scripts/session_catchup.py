@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Zero-token session recovery & goal-backward Gate verifier for `math-modeling-frontier` (v2.1).
+Zero-token session recovery, goal-backward Gate verifier, handoff auto-repair,
+and post-contest Compound digest generator for `math-modeling-frontier` (v2.2).
 
 Combines disk-truth state recovery (inspired by planning-with-files & GSD) with
 deterministic Step 1-6 gate checks so model switches, crashes, or context compactions
@@ -21,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -458,6 +460,9 @@ def _evaluate_gate(
             ]
             if pdf_target is not None:
                 cmd.extend(["--pdf", str(pdf_target)])
+            support_zips = sorted((root / "03_outputs").glob("*.zip")) if (root / "03_outputs").is_dir() else []
+            for zp in support_zips:
+                cmd.extend(["--check-zip", str(zp)])
             res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if res.returncode != 0:
                 audit_lines = [ln.strip() for ln in res.stdout.splitlines() if "[HARD FAIL]" in ln][:5]
@@ -500,6 +505,224 @@ def _infer_next_action(
     return handoff_meta.get("next_trigger") or "All deliverables present; verify final seal or run MM Compound."
 
 
+def _infer_step_and_role(
+    plan_summary: Dict[str, Any],
+    artifacts: Dict[str, Any],
+) -> Tuple[str, str, str, str]:
+    """Return (current_step, next_role, active_task_1liner, next_trigger_1liner) from disk truth."""
+    if not plan_summary["sec0_ok"] or plan_summary["spine_placeholders"] > 0:
+        return (
+            "MM Step 1",
+            "[F] Flagship (Track Choice, EDA & Formulation -> Gate M)",
+            "Verify 00_plan.md Sec. 0 rules, lock Math Derivation Spine & Parameter Provenance, log DOIs in 01_log.md.",
+            "使用 math-modeling-frontier 执行 MM Step 1",
+        )
+    if not artifacts["clean_files"] or not artifacts["metric_jsons"]:
+        return (
+            "MM Step 2",
+            "[W] Workhorse (Cleaning & End-to-End Baseline -> Gate P1)",
+            "Build reproducible 01_data/clean/, full Q1->Qn baseline in 02_src/, and independent raw-input verify.py.",
+            "使用 math-modeling-frontier 执行 MM Step 2",
+        )
+    if not artifacts["paired_figs"] or not artifacts["metrics_sync_fresh"]:
+        return (
+            "MM Step 3",
+            "[W] Workhorse (Wave Upgrades, Validation & Visuals -> Gate P2)",
+            "Run Wave 1/2 sweeps, sync_metrics.py, and export paired .pdf/.png figures via plot_style.py.",
+            "使用 math-modeling-frontier 执行 MM Step 3",
+        )
+    gate_r = next(
+        (v for k, v in plan_summary["gates"].items() if "gate r" in k.lower() or "step 4" in k.lower()),
+        "PENDING",
+    )
+    if gate_r not in {"PASS", "DONE", "VERIFIED"}:
+        return (
+            "MM Step 4",
+            "[F] Flagship (Pre-Writing 3-Lens Technical & Math Audit -> Gate R)",
+            "Audit Prompt/Rules coverage, first-principles math & parameter provenance, and statistical/code fidelity.",
+            "使用 math-modeling-frontier 执行 MM Step 4",
+        )
+    if not artifacts["pdf_paths"] or not artifacts["pdf_fresh_vs_metrics"]:
+        return (
+            "MM Step 5",
+            "[W/F] Drafter (Isolated Paper Drafting -> Gate W-Draft)",
+            "Load ONLY writing.md; write 4-beat Abstract last, derivation-rich body, lean appendix, and fresh PDF.",
+            "使用 math-modeling-frontier 执行 MM Step 5",
+        )
+    if plan_summary["traceability_pending"] > 0:
+        return (
+            "MM Step 6",
+            "[F] Flagship (Independent Read-Only Red-Team Audit -> Gate W-Audit)",
+            "Load ONLY audit.md; run audit_paper.py + --gate 6, inspect rendered PNG pages, and seal PDF + Support ZIP.",
+            "使用 math-modeling-frontier 执行 MM Step 6",
+        )
+    return (
+        "MM Step 6 (Sealed)",
+        "[F] Flagship (Submission Sealed / Optional Compound)",
+        "Verify final submission upload package or run MM Compound to distill reusable contest lessons.",
+        "使用 math-modeling-frontier 执行 MM Compound",
+    )
+
+
+def _extract_markdown_bullets(text: str, heading_prefix: str, max_items: int = 5) -> List[str]:
+    bullets: List[str] = []
+    in_sec = False
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.lower().startswith(heading_prefix.lower()):
+            in_sec = True
+            continue
+        if in_sec and s.startswith("## "):
+            break
+        if in_sec and s.startswith(("- ", "* ")):
+            bullets.append(s)
+            if len(bullets) >= max_items:
+                break
+    return bullets
+
+
+def refresh_handoff_file(
+    root: Path,
+    handoff_meta: Dict[str, Any],
+    plan_summary: Dict[str, Any],
+    artifacts: Dict[str, Any],
+) -> Tuple[Path, List[str]]:
+    """Deterministically rebuild handoff.md (<=80 lines, pointer-only) from disk truth while preserving notes."""
+    handoff_path = root / "handoff.md"
+    old_text = handoff_path.read_text(encoding="utf-8", errors="replace") if handoff_path.is_file() else ""
+    ptr_rx = re.compile(
+        r"`((?:00_problem|01_data|02_src|03_outputs|04_paper)/[^`\s*<>]+|"
+        r"(?:00_plan|01_log|README)\.md|requirements\.txt|(?:作品说明单|AI协作记录)[^`\s*<>]*\.md)`"
+    )
+
+    def _sanitize_dead_ptrs(line_str: str) -> str:
+        return ptr_rx.sub(
+            lambda m: m.group(0) if (root / m.group(1).strip()).exists() else m.group(1).strip(),
+            line_str,
+        )
+
+    old_facts = [_sanitize_dead_ptrs(b) for b in _extract_markdown_bullets(old_text, "## Verified Headline Facts", max_items=6)]
+    old_blockers = [_sanitize_dead_ptrs(b) for b in _extract_markdown_bullets(old_text, "## Open Blockers", max_items=3)]
+
+    step_str, role_str, task_str, trig_str = _infer_step_and_role(plan_summary, artifacts)
+    deadline_str = handoff_meta.get("deadline_guard") or "NO"
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    ptrs: List[str] = ["- Canonical plan & rules: `00_plan.md`"]
+    if (root / "01_log.md").exists():
+        ptrs.append("- Cold archival log: `01_log.md`")
+    for jf in artifacts["metric_jsons"][:4]:
+        ptrs.append(f"- Metric JSON: `03_outputs/metrics/{jf}`")
+    for pf in artifacts["paired_figs"][:4]:
+        ptrs.append(f"- Paired figure: `03_outputs/figs/{pf}.png`")
+    for pdf_rel in artifacts["pdf_files"][:2]:
+        ptrs.append(f"- Compiled PDF: `{pdf_rel}`")
+
+    auto_fact = (
+        f"- Disk truth ({now_str}): Sec.0={'PASS' if plan_summary['sec0_ok'] else 'PENDING'}, "
+        f"Traceability={plan_summary['traceability_done']}/{plan_summary['traceability_total']} done, "
+        f"metrics={len(artifacts['metric_jsons'])} json, figs={len(artifacts['paired_figs'])} paired."
+    )
+    facts = [auto_fact] + [b for b in old_facts if not b.startswith("- Disk truth (")][:4]
+    blockers = old_blockers or ["- None recorded."]
+
+    lines = [
+        "# handoff.md — HOT Relay Packet (OVERWRITE every switch | HARD CAP <= 80 lines)",
+        "",
+        f"- **Updated**: {now_str}",
+        f"- **Current Step**: `{step_str}`",
+        f"- **Next Role**: `{role_str}`",
+        f"- **Deadline Guard (<8h)?**: `{deadline_str}`",
+        "",
+        "## Active Task (Next Turn Only)",
+        f"1. {task_str}",
+        "",
+        "## File Pointers (Read On Demand — Never Paste Raw Data Here)",
+        *ptrs,
+        "",
+        "## Verified Headline Facts",
+        *facts,
+        "",
+        "## Open Blockers / Do-Not-Repeat (Max 3 Items)",
+        *blockers,
+        "",
+        "## Next Session Trigger (Copy 1 Line Into Next Model)",
+        f"`{trig_str}`",
+        "",
+    ]
+    handoff_path.write_text("\n".join(lines), encoding="utf-8")
+    h_fails, _ = ap.validate_handoff(handoff_path, project_root=root, max_lines=80)
+    return handoff_path, h_fails
+
+
+def build_compound_digest(
+    root: Path,
+    handoff_meta: Dict[str, Any],
+    plan_summary: Dict[str, Any],
+    artifacts: Dict[str, Any],
+) -> str:
+    """Extract pivots, reusable lessons, and gate stats into a structured post-contest Compound note."""
+    log_path = root / "01_log.md"
+    handoff_path = root / "handoff.md"
+    pivots: List[str] = []
+    lessons: List[str] = []
+
+    if log_path.is_file():
+        sec = ""
+        for raw_ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = raw_ln.strip()
+            if s.startswith("## "):
+                sec = s
+                continue
+            if not s.startswith("|") or re.match(r"^\|\s*:?---", s) or re.match(r"^\|\s*-\s*\|", s):
+                continue
+            if s.lower().startswith("| timestamp"):
+                continue
+            if "3." in sec or "pivot" in sec.lower():
+                pivots.append(s)
+            elif "4." in sec or "lesson" in sec.lower() or "compound" in sec.lower():
+                lessons.append(s)
+
+    do_not_repeat = (
+        _extract_markdown_bullets(handoff_path.read_text(encoding="utf-8", errors="replace"), "## Open Blockers", 5)
+        if handoff_path.is_file()
+        else []
+    )
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    out_lines = [
+        "# Post-Contest Compound Retrospective (`MM Compound`)",
+        "",
+        f"- **Generated**: {now_str}",
+        f"- **Traceability Completion**: {plan_summary['traceability_done']}/{plan_summary['traceability_total']} verified",
+        f"- **Final Artifacts**: {len(artifacts['metric_jsons'])} metric JSON(s), {len(artifacts['paired_figs'])} paired figure(s), {len(artifacts['pdf_files'])} PDF(s)",
+        "",
+        "## 1. Recorded 3-Strike Pivots & Approximations (`01_log.md` Sec. 3)",
+    ]
+    if pivots:
+        out_lines.extend([
+            "| Timestamp | Sub-Problem | Root Cause | Attempts (#1-#3) | Pivot (`L2`/`L3`) | Positive Paper Framing |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- |",
+            *pivots,
+        ])
+    else:
+        out_lines.append("- No 3-strike circuit-breaker pivots recorded.")
+
+    out_lines.extend(["", "## 2. Reusable Engineering & Modeling Lessons (`01_log.md` Sec. 4)"])
+    if lessons:
+        out_lines.extend([
+            "| Timestamp | Failure Mode / Trigger | Root Cause | Preventive Rule (`Do-Not-Repeat`) |",
+            "| :--- | :--- | :--- | :--- |",
+            *lessons,
+        ])
+    else:
+        out_lines.append("- No reusable lesson rows recorded yet.")
+
+    out_lines.extend(["", "## 3. Active Do-Not-Repeat Guardrails (`handoff.md`)"])
+    out_lines.extend(do_not_repeat or ["- None."])
+    out_lines.append("")
+    return "\n".join(out_lines)
+
+
 def main() -> int:
     _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(
@@ -520,6 +743,22 @@ def main() -> int:
         action="store_true",
         help="Treat uncommitted working-tree changes as a blocking gate failure",
     )
+    parser.add_argument(
+        "--refresh-handoff",
+        action="store_true",
+        help="Deterministically repair/refresh handoff.md (<=80 lines, verified pointers) from disk truth",
+    )
+    parser.add_argument(
+        "--compound",
+        action="store_true",
+        help="Generate a structured MM Compound post-contest retrospective digest from 01_log.md & 00_plan.md",
+    )
+    parser.add_argument(
+        "--compound-out",
+        type=str,
+        default=None,
+        help="Optional output markdown path for --compound (e.g. 03_outputs/compound_retrospective.md)",
+    )
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON status report")
     args = parser.parse_args()
 
@@ -536,6 +775,32 @@ def main() -> int:
         paper_override=Path(args.paper).resolve() if args.paper else None,
         pdf_override=Path(args.pdf).resolve() if args.pdf else None,
     )
+
+    if args.refresh_handoff:
+        refreshed_path, refresh_fails = refresh_handoff_file(root, handoff_meta, plan_summary, artifacts)
+        handoff_meta = _parse_handoff_meta(refreshed_path)
+        if not args.json:
+            print(f"[HANDOFF REFRESHED] {refreshed_path} ({handoff_meta['lines']}/80 lines)")
+        if refresh_fails:
+            for rf in refresh_fails:
+                print(f"[ERROR] {rf}")
+            return 2
+
+    compound_digest: Optional[str] = None
+    if args.compound:
+        compound_digest = build_compound_digest(root, handoff_meta, plan_summary, artifacts)
+        if args.compound_out:
+            out_p = Path(args.compound_out)
+            if not out_p.is_absolute():
+                out_p = (root / out_p).resolve()
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(compound_digest, encoding="utf-8")
+            if not args.json:
+                print(f"[COMPOUND SAVED] {out_p}")
+        elif not args.json:
+            print(compound_digest)
+            return 0
+
     next_action = _infer_next_action(handoff_meta, plan_summary, artifacts)
 
     gate_fails: List[str] = []
@@ -565,13 +830,14 @@ def main() -> int:
         "gate_pass": (len(gate_fails) == 0) if args.gate is not None else None,
         "gate_fails": gate_fails,
         "gate_warnings": gate_warns,
+        "compound_digest": compound_digest,
     }
 
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print("=" * 72)
-        print("MATH MODELING FRONTIER — O(1) SESSION CATCHUP & GATE STATUS (v2.1)")
+        print("MATH MODELING FRONTIER — O(1) SESSION CATCHUP & GATE STATUS (v2.2)")
         print("=" * 72)
         print(
             f"Relay   : handoff.md={'OK' if handoff_meta['exists'] else 'MISSING'} "

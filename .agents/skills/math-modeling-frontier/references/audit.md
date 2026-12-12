@@ -12,6 +12,7 @@ python <SKILL_DIR>/scripts/audit_paper.py <PAPER_PATH> \
   --log 04_paper/main.log --pdf 04_paper/main.pdf \
   --render-pdf 03_outputs/_audit_pages \
   [--body-start-page <N>] [--max-pages <N>] [--max-appendix-pages <M>] \
+  [--check-zip 03_outputs/support_materials.zip] [--max-zip-mb <MB>] \
   [--check-html <HTML_PATH>] --ban-terms "<optional school/name terms>"
 ```
 
@@ -25,7 +26,7 @@ Any failure triggers **`STAGE 1 FAIL`**—STOP immediately without entering Stag
    - Flag unverified/fabricated citations; verify **single-source tuned-hyperparameter propagation** into all resamples (zero silent defaults), **interior hyperparameter optima & optimizer boundary-pinning/identifiability diagnostics**, and **identical scoring/clamping & nested inner-CV protocols** across competitors & LOO checks + **orthogonalized ablations**.
    - Verify **cross-task shared-probability coherence**, **disconnected-band vs. contiguous-area checks**, **bidirectional** 2–3 entity boundary counterexamples (`>` vs `\ge`, per-grade/asymmetric caps, `threshold ± ε`), **cross-event post-settlement state invalidation** (last-trigger-cleared & sibling-retained), **same-timestamp intra-event fixed-point re-evaluation**, and **post-hoc parameter invariance**.
    - Audit **code-to-prose exactness** across report & dashboard (tie-break keys, 1-flag-1-mechanism vs. ladder labels, theorem vs. heuristic scope, open cross-period relaxation domains, dual official metric clocks, strict-priority vs. trade-off deltas, chronological split scope).
-3. **Closure & Single-Source Sync**: 100% Nomenclature match; balanced `$` math; zero `??` / broken `\ref`; all final figures cited; zero drifted duplicate archival `.tex`/`.docx` vs. submission PDF.
+3. **Closure & Single-Source Sync**: 100% Nomenclature match; balanced `$` math; zero `??` / broken `\ref` / undefined `\cite` (`.bib`/`\bibitem` verified) / undefined `\Val*` metric macros; all final figures cited; zero drifted duplicate archival `.tex`/`.docx` vs. submission PDF.
 4. **Rendered PDF, Math Glyph, Body/Appendix Budget & Portability Check**: Inspect **every PDF page** (extracted text + rendered PNGs) for overflowed equations, mid-word table wraps, tofu glyphs (`□`/`\ufffd`), **unrendered LaTeX or merged wrapper tokens** (e.g. `\inI`, `\le`, `\alpha`), clipped figures/legends, sparse trailing spills, body-vs-appendix page compliance (`--body-start-page` / `--max-pages` / `--max-appendix-pages`), claimed vs. actual page count, and cross-platform font fallback under missing-OS-font isolation.
 5. **Black-Box Compliance, Companion Templates, Support ZIP & Reproducibility**: Re-verify deliverable CSVs from raw inputs (`0` violations, exact integer-scaled conservation); verify raw/official files sealed (`--verify-raw`), Support ZIP excludes raw official files (if required) and runs clean-cache cold-start byte-identical replay, zero workflow/template leaks or forged team signatures, `verify.py` AST-clean (`zip(..., strict=True)` / `zip_longest`) with replayable structured diagnostics + negative tamper probes, and offline HTML `--check-html`.
 

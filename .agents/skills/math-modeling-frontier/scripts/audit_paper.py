@@ -5,7 +5,8 @@ Deterministic Stage 1 (Hard Compliance), Section-Aware & Substantive Stage 2
 Defensive / AI-Slop / Cheap-Table Signals), PDF Page Renderer & Full Math-Token
 Scanner, Body-vs-Appendix Page-Limit Gate, Field-by-Field 00_plan.md Live-Rule
 Gate, Cross-Artifact Freshness & Orphan-Table Guard, Deliverable CSV/HTML Payload
-Auditor, and O(1) `handoff.md` Relay Validator (v2.1).
+Auditor, Support-ZIP Packager/Auditor, BibTeX & Macro-Wiring Verifier, and O(1)
+`handoff.md` Relay Validator (v2.2).
 
 Exit code:
   0 = Stage 1 / Handoff / Plan checks PASS
@@ -25,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
@@ -351,6 +353,7 @@ def check_prose_integrity_and_companion_rules(
                     )
 
     return hard_fails, warnings, info_lines
+
 
 
 def scan_patterns(
@@ -1006,25 +1009,61 @@ def check_latex_refs_and_figs(
 
     labels: Set[str] = set()
     refs: List[Tuple[str, int, str]] = []
+    cites: List[Tuple[Path, int, str]] = []
+    bibitems: Set[str] = set()
+    declared_bib_files: List[Tuple[Path, int, Path]] = []
     included_figs: List[Tuple[str, int, str]] = []
     non_comment_lines: List[str] = []
 
     label_rx = re.compile(r"\\label\{([^}]+)\}")
     ref_rx = re.compile(r"\\(?:eq|auto|c|C)?ref\{([^}]+)\}")
+    cite_rx = re.compile(
+        r"\\(?:cite|citep|citet|citealp|citealt|parencite|textcite|autocite|nocite)\*?(?:\[[^\]]*\]){0,2}\{([^}]+)\}"
+    )
+    bibitem_rx = re.compile(r"\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}")
+    bib_decl_rx = re.compile(r"\\(?:bibliography|addbibresource)\{([^}]+)\}")
     tex_img_rx = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
     md_img_rx = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 
+    tex_dirs: Set[Path] = set()
     for path in files:
         text = path.read_text(encoding="utf-8", errors="replace")
+        is_tex = path.suffix.lower() == ".tex"
+        if is_tex and path.name != "generated_metrics.tex" and "generated_tables" not in path.parts:
+            tex_dirs.add(path.resolve().parent)
+        in_code_env = False
         for lineno, line in enumerate(text.splitlines(), start=1):
-            if path.suffix.lower() == ".tex" and line.lstrip().startswith("%"):
-                continue
+            if is_tex:
+                if line.lstrip().startswith("%"):
+                    continue
+                if CODE_ENV_START_RX.search(line):
+                    in_code_env = True
+                    continue
+                if in_code_env:
+                    if CODE_ENV_END_RX.search(line):
+                        in_code_env = False
+                    continue
             non_comment_lines.append(line)
             for m in label_rx.finditer(line):
                 labels.add(m.group(1).strip())
             for m in ref_rx.finditer(line):
                 for key in m.group(1).split(","):
                     refs.append((path.name, lineno, key.strip()))
+            if is_tex:
+                for m in bibitem_rx.finditer(line):
+                    bibitems.add(m.group(1).strip())
+                for m in bib_decl_rx.finditer(line):
+                    for raw_bib in m.group(1).split(","):
+                        b_clean = raw_bib.strip()
+                        if not b_clean:
+                            continue
+                        b_rel = b_clean if b_clean.lower().endswith(".bib") else f"{b_clean}.bib"
+                        declared_bib_files.append((path, lineno, (path.resolve().parent / b_rel)))
+                for m in cite_rx.finditer(line):
+                    for key in m.group(1).split(","):
+                        k_clean = key.strip()
+                        if k_clean and k_clean != "*":
+                            cites.append((path, lineno, k_clean))
             for m in tex_img_rx.finditer(line):
                 included_figs.append((path.name, lineno, m.group(1).strip()))
             for m in md_img_rx.finditer(line):
@@ -1033,6 +1072,44 @@ def check_latex_refs_and_figs(
     for fname, lineno, key in refs:
         if key and key not in labels:
             hard_fails.append(f"[BROKEN_REF] {fname}:{lineno} references undefined label '{key}'")
+
+    # BibTeX / \bibitem citation closure check
+    if cites or declared_bib_files:
+        bib_files_on_disk: Set[Path] = set()
+        for t_dir in tex_dirs:
+            for bf in sorted(t_dir.glob("*.bib")):
+                if bf.is_file():
+                    bib_files_on_disk.add(bf.resolve())
+        for src_tex, lineno, decl_bib in declared_bib_files:
+            if decl_bib.is_file():
+                bib_files_on_disk.add(decl_bib.resolve())
+            else:
+                hard_fails.append(
+                    f"[MISSING_BIB_FILE] {src_tex.name}:{lineno} declares bibliography '{decl_bib.name}' which does not exist"
+                )
+
+        defined_cite_keys: Set[str] = set(bibitems)
+        bib_entry_rx = re.compile(r"@([A-Za-z]+)\s*[\(\{]\s*([^,\s\}]+)\s*,")
+        ignored_bib_types = {"string", "preamble", "comment"}
+        for bf in sorted(bib_files_on_disk):
+            b_txt = bf.read_text(encoding="utf-8", errors="replace")
+            for m_be in bib_entry_rx.finditer(b_txt):
+                if m_be.group(1).lower() not in ignored_bib_types:
+                    defined_cite_keys.add(m_be.group(2).strip())
+
+        has_bib_source = bool(bib_files_on_disk or bibitems or declared_bib_files)
+        if cites and not has_bib_source:
+            sample_cite = cites[0]
+            warnings.append(
+                f"[UNDECLARED_BIBLIOGRAPHY] {sample_cite[0].name}:{sample_cite[1]} uses \\cite{{{sample_cite[2]}}} "
+                f"without any .bib file or \\bibitem in the manuscript directory"
+            )
+        elif cites and has_bib_source:
+            for src_tex, lineno, c_key in cites:
+                if c_key not in defined_cite_keys:
+                    hard_fails.append(
+                        f"[BROKEN_CITE] {src_tex.name}:{lineno} cites undefined bibliography key '{c_key}'"
+                    )
 
     if figs_dir and figs_dir.is_dir():
         stem_to_filenames: Dict[str, List[str]] = {}
@@ -1066,6 +1143,7 @@ def check_latex_refs_and_figs(
             info_lines.append(f"  - Cited supplementary figure(s) by path: {', '.join(cited_supp)}")
 
     return hard_fails, warnings, info_lines
+
 
 
 def check_latex_log(log_path: Optional[Path]) -> Tuple[List[str], List[str]]:
@@ -1597,7 +1675,10 @@ def check_metrics_and_table_provenance(
 
     # Freshness: JSON -> generated_metrics.tex -> compiled PDF
     gen_metrics = paper_dir / "generated_metrics.tex"
+    defined_val_macros: Set[str] = set()
     if gen_metrics.is_file():
+        gen_txt = gen_metrics.read_text(encoding="utf-8", errors="replace")
+        defined_val_macros.update(re.findall(r"\\newcommand\{\\(Val[A-Z][A-Za-z]*)\}", gen_txt))
         if live_jsons:
             newest_json = max(live_jsons, key=lambda p: p.stat().st_mtime)
             if newest_json.stat().st_mtime > gen_metrics.stat().st_mtime + 1.0:
@@ -1609,6 +1690,54 @@ def check_metrics_and_table_provenance(
                 fails.append(
                     f"[STALE_PDF_VS_TEX] Compiled PDF '{pdf_path.name}' is older than '{gen_metrics.name}'. Re-compile PDF!"
                 )
+
+    # Zero-transcription \Val* macro wiring check (detect renamed/removed JSON keys or missing \input{generated_metrics.tex})
+    custom_val_def_rx = re.compile(r"(?:\\(?:newcommand|renewcommand|providecommand)\*?\{\\(Val[A-Z][A-Za-z]*)\}|\\def\\(Val[A-Z][A-Za-z]*)\b)")
+    val_use_rx = re.compile(r"\\(Val[A-Z][A-Za-z]*)(?![A-Za-z])")
+    metrics_input_rx = re.compile(r"\\(?:input|include)\{[^}]*generated_metrics(?:\.tex)?\}")
+    local_val_defs: Set[str] = set()
+    val_usages: List[Tuple[str, int, str]] = []
+    has_metrics_input = False
+
+    for path in files:
+        if path.suffix.lower() != ".tex" or path.name == "generated_metrics.tex" or "generated_tables" in path.parts:
+            continue
+        t_text = path.read_text(encoding="utf-8", errors="replace")
+        in_code = False
+        for lineno, line in enumerate(t_text.splitlines(), start=1):
+            if line.lstrip().startswith("%"):
+                continue
+            if CODE_ENV_START_RX.search(line):
+                in_code = True
+                continue
+            if in_code:
+                if CODE_ENV_END_RX.search(line):
+                    in_code = False
+                continue
+            if metrics_input_rx.search(line):
+                has_metrics_input = True
+            for m_def in custom_val_def_rx.finditer(line):
+                local_val_defs.add((m_def.group(1) or m_def.group(2) or "").strip())
+            line_wo_defs = custom_val_def_rx.sub("", line)
+            for m_use in val_use_rx.finditer(line_wo_defs):
+                val_usages.append((path.name, lineno, m_use.group(1)))
+
+    all_known_vals = defined_val_macros | local_val_defs
+    used_generated_val = False
+    for fname, lineno, m_name in val_usages:
+        if m_name not in all_known_vals:
+            fails.append(
+                f"[UNDEFINED_METRIC_MACRO] {fname}:{lineno} uses '\\{m_name}' which is not defined in generated_metrics.tex "
+                f"(metric key renamed/deleted or sync_metrics.py not run)"
+            )
+        elif m_name in defined_val_macros and m_name not in local_val_defs:
+            used_generated_val = True
+
+    if used_generated_val and not has_metrics_input:
+        fails.append(
+            "[MISSING_METRICS_INPUT] Manuscript uses synced '\\Val*' macros from generated_metrics.tex "
+            "but never includes '\\input{generated_metrics.tex}'"
+        )
 
     # Freshness + orphan detection: CSV <-> generated_tables/*.tex
     tables_dir = paper_dir / "generated_tables"
@@ -1848,6 +1977,7 @@ def check_deliverable_csvs(
     return hard_fails, warnings, info_lines
 
 
+
 def check_deliverable_html(
     html_targets: List[str],
     ban_terms: List[str],
@@ -1888,6 +2018,7 @@ def check_deliverable_html(
 
     if not html_files:
         return hard_fails, warnings, info_lines
+
 
     leak_pats = list(INTERNAL_LEAK_PATTERNS) + list(PATH_LEAK_PATTERNS)
     for term in ban_terms:
@@ -1993,6 +2124,147 @@ def check_deliverable_html(
     return hard_fails, warnings, info_lines
 
 
+def check_support_zips(
+    zip_targets: List[str],
+    ban_terms: List[str],
+    project_root: Optional[Path] = None,
+    allow_zip_raw: bool = False,
+    max_zip_mb: Optional[float] = None,
+) -> Tuple[List[str], List[str], List[str]]:
+    """
+    Audit submission Support ZIP archives (`--check-zip`):
+    - [ZIP_MISSING] / [ZIP_CORRUPT] / [ZIP_EMPTY]
+    - [ZIP_OVER_SIZE_LIMIT] exceeds `--max-zip-mb`
+    - [ZIP_INTERNAL_FILE_LEAK] bundles `handoff.md`, `00_plan.md`, `01_log.md`, `_sync_manifest.json`, `.git/`, `_audit_pages/`, `__pycache__/`
+    - [ZIP_RAW_DATA_INCLUDED] bundles `00_problem/`, `01_data/raw/`, or any file matching `.raw_checksums.json` SHA-256 (unless `--allow-zip-raw`)
+    - [ZIP_CONTENT_LEAK] / [ZIP_PATH_LEAK] / [ZIP_BAN] internal workflow tokens, local user paths, or banned anonymity terms inside archived text/code files
+    """
+    hard_fails: List[str] = []
+    warnings: List[str] = []
+    info_lines: List[str] = []
+
+    zip_files: List[Path] = []
+    for raw_target in zip_targets:
+        for part in raw_target.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            p = Path(part)
+            if not p.exists():
+                hard_fails.append(f"[ZIP_MISSING] Specified Support ZIP path not found: {p}")
+                continue
+            if p.is_file():
+                zip_files.append(p)
+            elif p.is_dir():
+                found = sorted(f for f in p.glob("*.zip") if f.is_file())
+                if not found:
+                    warnings.append(f"[ZIP_DIR_EMPTY] No .zip files found under directory: {p}")
+                zip_files.extend(found)
+
+    if not zip_files:
+        return hard_fails, warnings, info_lines
+
+    sealed_raw_hashes: Dict[str, str] = {}
+    if project_root and not allow_zip_raw:
+        root_res = project_root.resolve()
+        seal_file = root_res / "01_data" / ".raw_checksums.json"
+        if seal_file.is_file():
+            try:
+                payload = json.loads(seal_file.read_text(encoding="utf-8"))
+                for rel_k, meta in payload.get("files", {}).items():
+                    dig = str(meta.get("sha256", "")).strip()
+                    if dig:
+                        sealed_raw_hashes[dig] = rel_k
+                    rf = root_res / rel_k
+                    if rf.is_file() and rf.stat().st_size <= 32 * 1024 * 1024:
+                        lf_dig = hashlib.sha256(rf.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                        sealed_raw_hashes.setdefault(lf_dig, rel_k)
+            except Exception:
+                pass
+
+    banned_names = {
+        "handoff.md",
+        "00_plan.md",
+        "01_log.md",
+        "01_findings.md",
+        "02_progress.md",
+        "_sync_manifest.json",
+        ".raw_checksums.json",
+    }
+    banned_dirs = {".git", ".agents", ".claude", ".cursor", "__pycache__", "_audit_pages", "_pdf_previews", "_page_previews"}
+    text_exts = {".py", ".m", ".r", ".jl", ".sh", ".md", ".txt", ".tex", ".json", ".csv", ".html", ".htm", ".yaml", ".yml", ".toml"}
+
+    leak_pats = [("ZIP_CONTENT_LEAK", pat) for _, pat in INTERNAL_LEAK_PATTERNS] + [
+        ("ZIP_PATH_LEAK", pat) for _, pat in PATH_LEAK_PATTERNS
+    ]
+    for term in ban_terms:
+        leak_pats.append(("ZIP_BAN", re.escape(term)))
+    compiled_leaks = [(code, re.compile(pat, re.IGNORECASE)) for code, pat in leak_pats]
+
+    for zp in zip_files:
+        size_mb = zp.stat().st_size / (1024.0 * 1024.0)
+        if max_zip_mb is not None and size_mb > max_zip_mb:
+            hard_fails.append(
+                f"[ZIP_OVER_SIZE_LIMIT] {zp.name} is {size_mb:.2f} MiB, exceeding --max-zip-mb cap of {max_zip_mb:.2f} MiB"
+            )
+        try:
+            with zipfile.ZipFile(zp, "r") as zf:
+                infos = [zi for zi in zf.infolist() if not zi.is_dir()]
+                if not infos:
+                    hard_fails.append(f"[ZIP_EMPTY] {zp.name} contains 0 files")
+                    continue
+                info_lines.append(f"  - {zp.name}: {len(infos)} file(s), {size_mb:.2f} MiB")
+
+                for zi in infos:
+                    norm_name = zi.filename.replace("\\", "/").lstrip("/")
+                    parts = [seg for seg in norm_name.split("/") if seg]
+                    if not parts:
+                        continue
+                    base_low = parts[-1].lower()
+                    dir_lows = {seg.lower() for seg in parts[:-1]}
+
+                    if base_low in banned_names or (dir_lows & banned_dirs) or any(d.endswith("_page_previews") for d in dir_lows):
+                        hard_fails.append(
+                            f"[ZIP_INTERNAL_FILE_LEAK] {zp.name} bundles internal workflow artifact '{norm_name}'"
+                        )
+                        continue
+
+                    if not allow_zip_raw:
+                        if norm_name.startswith("00_problem/") or norm_name.startswith("01_data/raw/") or "/00_problem/" in norm_name or "/01_data/raw/" in norm_name:
+                            hard_fails.append(
+                                f"[ZIP_RAW_DATA_INCLUDED] {zp.name} includes official raw path '{norm_name}' (pass --allow-zip-raw only if contest rules mandate it)"
+                            )
+                            continue
+
+                    raw_data = zf.read(zi)
+                    if not allow_zip_raw and sealed_raw_hashes:
+                        digest = hashlib.sha256(raw_data).hexdigest()
+                        lf_digest = hashlib.sha256(raw_data.replace(b"\r\n", b"\n")).hexdigest()
+                        matched_raw = sealed_raw_hashes.get(digest) or sealed_raw_hashes.get(lf_digest)
+                        if matched_raw:
+                            hard_fails.append(
+                                f"[ZIP_RAW_DATA_INCLUDED] {zp.name} entry '{norm_name}' matches SHA-256 of sealed official raw file '{matched_raw}'"
+                            )
+                            continue
+
+                    ext = Path(base_low).suffix
+                    if ext in text_exts and len(raw_data) <= 2 * 1024 * 1024:
+                        txt = raw_data.decode("utf-8", errors="replace")
+                        for lineno, line in enumerate(txt.splitlines(), start=1):
+                            for code, rx in compiled_leaks:
+                                m = rx.search(line)
+                                if m:
+                                    snippet = line.strip()[:100]
+                                    hard_fails.append(
+                                        f"[{code}] {zp.name}::{norm_name}:{lineno} matched '{m.group(0)}' | {snippet}"
+                                    )
+                                    break
+        except zipfile.BadZipFile as exc:
+            hard_fails.append(f"[ZIP_CORRUPT] {zp.name} is not a valid ZIP archive: {exc}")
+
+    return hard_fails, warnings, info_lines
+
+
 def _ensure_utf8_stdio() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -2052,6 +2324,23 @@ def main() -> int:
         default=[],
         help="Offline HTML dashboard file or directory to audit for leaks, external CDNs, and inline JS syntax (repeatable)",
     )
+    parser.add_argument(
+        "--check-zip",
+        action="append",
+        default=[],
+        help="Support ZIP file or directory to audit for internal leaks, raw-data inclusion, and size caps (repeatable)",
+    )
+    parser.add_argument(
+        "--allow-zip-raw",
+        action="store_true",
+        help="Allow 00_problem/ and 01_data/raw/ inside --check-zip when official contest rules require bundling raw inputs",
+    )
+    parser.add_argument(
+        "--max-zip-mb",
+        type=float,
+        default=None,
+        help="Optional hard upper size limit in MiB for --check-zip archives",
+    )
     parser.add_argument("--check-handoff", type=str, default=None, help="Validate O(1) handoff.md relay contract")
     parser.add_argument("--max-lines", type=int, default=80, help="Hard line cap for handoff.md (default: 80)")
     parser.add_argument("--project-root", type=str, default=None, help="Project root for verifying handoff pointers")
@@ -2071,13 +2360,14 @@ def main() -> int:
         and not args.verify_raw
         and not args.check_csv
         and not args.check_html
+        and not args.check_zip
     ):
-        parser.error("Provide a manuscript path, --check-handoff, --plan, --verify-raw, --check-csv, and/or --check-html.")
+        parser.error("Provide a manuscript path, --check-handoff, --plan, --verify-raw, --check-csv, --check-html, and/or --check-zip.")
 
     ban_terms = [t.strip() for t in args.ban_terms.split(",") if t.strip()]
     total_hard_fails = 0
     print("=" * 72)
-    print("MATH MODELING FRONTIER AUDIT & RELAY VALIDATOR (v2.1)")
+    print("MATH MODELING FRONTIER AUDIT & RELAY VALIDATOR (v2.2)")
     print("=" * 72)
 
     # ---- OPTIONAL: O(1) HANDOFF RELAY CHECK ----
@@ -2170,6 +2460,36 @@ def main() -> int:
         else:
             total_hard_fails += len(h_fails)
             for msg in h_fails:
+                print(f"  [HARD FAIL]{msg}")
+
+    # ---- OPTIONAL: SUPPORT ZIP DELIVERABLE AUDIT ----
+    if args.check_zip:
+        zip_root = (
+            Path(args.verify_raw)
+            if args.verify_raw
+            else (
+                Path(args.project_root)
+                if args.project_root
+                else (Path(args.plan).resolve().parent if args.plan else None)
+            )
+        )
+        z_fails, z_warns, z_info = check_support_zips(
+            args.check_zip,
+            ban_terms=ban_terms,
+            project_root=zip_root,
+            allow_zip_raw=args.allow_zip_raw,
+            max_zip_mb=args.max_zip_mb,
+        )
+        print("\n[SUPPORT ZIP AUDIT] (Zero Internal Leaks, Raw-Data Exclusion & Size Cap)")
+        for line in z_info:
+            print(line)
+        for w in z_warns:
+            print(f"  [WARN]{w}")
+        if not z_fails:
+            print("  -> PASS (0 hard Support ZIP failures)")
+        else:
+            total_hard_fails += len(z_fails)
+            for msg in z_fails:
                 print(f"  [HARD FAIL]{msg}")
 
     # ---- MANUSCRIPT AUDIT ----
