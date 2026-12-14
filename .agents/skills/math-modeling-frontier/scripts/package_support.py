@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Deterministic, blind-review-safe Support ZIP packager for `math-modeling-frontier` (v2.2).
+Deterministic, blind-review-safe Support ZIP packager for `math-modeling-frontier` (v2.3).
 
 Packages runnable code, cleaned data, verified metrics/figures, and deliverable CSV/HTMLs
 into a submission-ready Support ZIP while strictly excluding:
@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -29,6 +30,8 @@ BANNED_INTERNAL_NAMES: Set[str] = {
     "01_log.md",
     "01_findings.md",
     "02_progress.md",
+    "compound_retrospective.md",
+    "_compound_retrospective.md",
     "_sync_manifest.json",
     ".raw_checksums.json",
     ".ds_store",
@@ -99,7 +102,7 @@ def _load_sealed_raw_hashes(root: Path) -> Dict[str, str]:
     if not seal_path.is_file():
         return hashes
     try:
-        payload = json.loads(seal_path.read_text(encoding="utf-8"))
+        payload = json.loads(seal_path.read_text(encoding="utf-8-sig"))
         for rel_key, meta in payload.get("files", {}).items():
             digest = str(meta.get("sha256", "")).strip()
             if digest:
@@ -172,7 +175,7 @@ def collect_support_files(
                 continue
             if rel.parts[0] == "03_outputs" and p.name.startswith("_"):
                 continue
-            if p.suffix.lower() == ".zip" and rel.parts[0] == "03_outputs":
+            if p.suffix.lower() == ".zip":
                 continue
             if rel.parts[0] == "04_paper" and (
                 p.suffix.lower() in LATEX_TEMP_SUFFIXES or p.name.endswith(".synctex.gz")
@@ -253,6 +256,17 @@ def main() -> int:
         default=None,
         help="Optional hard upper size limit in MiB (e.g. 20 for contest upload caps); exits 2 if exceeded",
     )
+    parser.add_argument(
+        "--ban-terms",
+        type=str,
+        default="",
+        help="Optional comma-separated school/author terms to reject before writing Support ZIP",
+    )
+    parser.add_argument(
+        "--no-preflight",
+        action="store_true",
+        help="Skip pre-packaging text scan for local user paths and internal workflow tokens",
+    )
     args = parser.parse_args()
 
     root = Path(args.project_dir).resolve()
@@ -274,6 +288,30 @@ def main() -> int:
     if not entries:
         print(f"[ERROR] No eligible support files found under {root}")
         return 2
+
+    if not args.no_preflight:
+        text_exts = {".py", ".m", ".r", ".jl", ".sh", ".md", ".txt", ".tex", ".json", ".csv", ".html", ".htm", ".yaml", ".yml", ".toml"}
+        preflight_rxs = [
+            ("PATH_LEAK", re.compile(r"(?:[A-Za-z]:\\Users\\|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|file:///)", re.IGNORECASE)),
+            ("INTERNAL_LEAK", re.compile(r"\b(?:handoff\.md|00_plan\.md|01_log\.md|SKILL\.md|session_catchup\.py|MM\s+(?:Step\s+[1-6]|Catchup|Compound))\b", re.IGNORECASE)),
+        ]
+        for term in [t.strip() for t in args.ban_terms.split(",") if t.strip()]:
+            preflight_rxs.append(("ANONYMITY_BAN", re.compile(re.escape(term), re.IGNORECASE)))
+        preflight_hits: List[str] = []
+        for abs_p, arc in entries:
+            if abs_p.suffix.lower() in text_exts and abs_p.stat().st_size <= 2 * 1024 * 1024:
+                txt = abs_p.read_text(encoding="utf-8-sig", errors="replace")
+                for lineno, line in enumerate(txt.splitlines(), start=1):
+                    for code, rx in preflight_rxs:
+                        m = rx.search(line)
+                        if m:
+                            preflight_hits.append(f"  [PREFLIGHT FAIL][{code}] {arc}:{lineno} matched '{m.group(0)}'")
+                            break
+        if preflight_hits:
+            print("[ERROR] Support ZIP preflight blocked packaging due to leak(s) in candidate files:")
+            for hit in preflight_hits[:15]:
+                print(hit)
+            return 2
 
     has_repro_md = any(arc.lower() == "readme_repro.md" for _, arc in entries)
     fixed_dt = (2026, 1, 1, 0, 0, 0)

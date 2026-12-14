@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Zero-token session recovery, goal-backward Gate verifier, handoff auto-repair,
-and post-contest Compound digest generator for `math-modeling-frontier` (v2.2).
+and post-contest Compound digest generator for `math-modeling-frontier` (v2.3).
 
 Combines disk-truth state recovery (inspired by planning-with-files & GSD) with
 deterministic Step 1-6 gate checks so model switches, crashes, or context compactions
@@ -54,7 +54,7 @@ def _parse_handoff_meta(handoff_path: Path) -> Dict[str, Any]:
     if not handoff_path.is_file():
         return meta
 
-    text = handoff_path.read_text(encoding="utf-8", errors="replace")
+    text = handoff_path.read_text(encoding="utf-8-sig", errors="replace")
     lines = text.splitlines()
     meta["lines"] = len(lines)
 
@@ -98,7 +98,7 @@ def _parse_plan_summary(plan_path: Path, root: Path) -> Dict[str, Any]:
     summary["sec0_fails"] = sec0_fails
     summary["sec0_ok"] = len(sec0_fails) == 0
 
-    lines = plan_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = plan_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     section = ""
     in_trace = False
     for line in lines:
@@ -270,6 +270,7 @@ def _inspect_artifacts(
             metrics_sync_fresh = False
 
     manuscript_files: List[Path] = []
+    override_errors: List[str] = []
     if paper_override is not None:
         if paper_override.is_file():
             manuscript_files = [paper_override]
@@ -278,6 +279,8 @@ def _inspect_artifacts(
                 p for p in paper_override.rglob("*")
                 if p.is_file() and p.suffix.lower() in {".tex", ".md"} and p.name != "generated_metrics.tex" and "generated_tables" not in p.parts
             )
+        else:
+            override_errors.append(f"[PAPER_OVERRIDE_MISSING] Explicit --paper path not found: {paper_override}")
     elif paper_dir.is_dir():
         manuscript_files = sorted(
             p for p in paper_dir.rglob("*")
@@ -288,6 +291,8 @@ def _inspect_artifacts(
     if pdf_override is not None:
         if pdf_override.is_file():
             pdf_files = [pdf_override]
+        else:
+            override_errors.append(f"[PDF_OVERRIDE_MISSING] Explicit --pdf path not found: {pdf_override}")
     elif paper_dir.is_dir():
         pdf_files = sorted(p for p in paper_dir.glob("*.pdf") if p.is_file())
 
@@ -300,7 +305,7 @@ def _inspect_artifacts(
     if log_path.is_file():
         log_lines = [
             ln.strip()
-            for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            for ln in log_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
             if ln.strip()
             and not ln.strip().startswith("#")
             and not ln.strip().startswith("<!--")
@@ -331,6 +336,7 @@ def _inspect_artifacts(
         "pdf_files": [p.relative_to(root).as_posix() if p.is_relative_to(root) else str(p) for p in pdf_files],
         "pdf_fresh_vs_metrics": pdf_fresh_vs_metrics,
         "log_has_entries": log_has_entries,
+        "override_errors": override_errors,
         "manuscript_paths": manuscript_files,
         "pdf_paths": pdf_files,
     }
@@ -355,6 +361,7 @@ def _evaluate_gate(
     handoff_path = root / "handoff.md"
     h_fails, _ = ap.validate_handoff(handoff_path, project_root=root, max_lines=80)
     fails.extend(h_fails)
+    fails.extend(artifacts.get("override_errors", []))
 
     # Gate 1 (Gate M): Official rules, raw seal, traceability, derivation spine, EDA/provenance log
     if gate_step >= 1:
@@ -460,9 +467,20 @@ def _evaluate_gate(
             ]
             if pdf_target is not None:
                 cmd.extend(["--pdf", str(pdf_target)])
-            support_zips = sorted((root / "03_outputs").glob("*.zip")) if (root / "03_outputs").is_dir() else []
-            for zp in support_zips:
-                cmd.extend(["--check-zip", str(zp)])
+                cand_log = pdf_target.with_suffix(".log")
+                if cand_log.is_file():
+                    cmd.extend(["--log", str(cand_log)])
+            out_root = root / "03_outputs"
+            if out_root.is_dir():
+                for sub_csv_dir in ("submission", "deliverables"):
+                    d_csv = out_root / sub_csv_dir
+                    if d_csv.is_dir() and any(d_csv.rglob("*.csv")):
+                        cmd.extend(["--check-csv", str(d_csv)])
+                for hp in sorted(out_root.glob("*.html")):
+                    if not hp.name.startswith("_"):
+                        cmd.extend(["--check-html", str(hp)])
+                for zp in sorted(out_root.glob("*.zip")):
+                    cmd.extend(["--check-zip", str(zp)])
             res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if res.returncode != 0:
                 audit_lines = [ln.strip() for ln in res.stdout.splitlines() if "[HARD FAIL]" in ln][:5]
@@ -589,7 +607,7 @@ def refresh_handoff_file(
 ) -> Tuple[Path, List[str]]:
     """Deterministically rebuild handoff.md (<=80 lines, pointer-only) from disk truth while preserving notes."""
     handoff_path = root / "handoff.md"
-    old_text = handoff_path.read_text(encoding="utf-8", errors="replace") if handoff_path.is_file() else ""
+    old_text = handoff_path.read_text(encoding="utf-8-sig", errors="replace") if handoff_path.is_file() else ""
     ptr_rx = re.compile(
         r"`((?:00_problem|01_data|02_src|03_outputs|04_paper)/[^`\s*<>]+|"
         r"(?:00_plan|01_log|README)\.md|requirements\.txt|(?:作品说明单|AI协作记录)[^`\s*<>]*\.md)`"
@@ -669,7 +687,7 @@ def build_compound_digest(
 
     if log_path.is_file():
         sec = ""
-        for raw_ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw_ln in log_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             s = raw_ln.strip()
             if s.startswith("## "):
                 sec = s
@@ -684,7 +702,7 @@ def build_compound_digest(
                 lessons.append(s)
 
     do_not_repeat = (
-        _extract_markdown_bullets(handoff_path.read_text(encoding="utf-8", errors="replace"), "## Open Blockers", 5)
+        _extract_markdown_bullets(handoff_path.read_text(encoding="utf-8-sig", errors="replace"), "## Open Blockers", 5)
         if handoff_path.is_file()
         else []
     )
@@ -723,6 +741,15 @@ def build_compound_digest(
     return "\n".join(out_lines)
 
 
+def _resolve_override_path(root: Path, raw_arg: Optional[str]) -> Optional[Path]:
+    if not raw_arg:
+        return None
+    p = Path(raw_arg)
+    if p.is_absolute() or p.exists():
+        return p.resolve()
+    return (root / p).resolve()
+
+
 def main() -> int:
     _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(
@@ -757,7 +784,7 @@ def main() -> int:
         "--compound-out",
         type=str,
         default=None,
-        help="Optional output markdown path for --compound (e.g. 03_outputs/compound_retrospective.md)",
+        help="Optional output markdown path for --compound (e.g. 03_outputs/_compound_retrospective.md)",
     )
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON status report")
     args = parser.parse_args()
@@ -772,8 +799,8 @@ def main() -> int:
     git_info = _inspect_git(root)
     artifacts = _inspect_artifacts(
         root,
-        paper_override=Path(args.paper).resolve() if args.paper else None,
-        pdf_override=Path(args.pdf).resolve() if args.pdf else None,
+        paper_override=_resolve_override_path(root, args.paper),
+        pdf_override=_resolve_override_path(root, args.pdf),
     )
 
     if args.refresh_handoff:
@@ -837,7 +864,7 @@ def main() -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print("=" * 72)
-        print("MATH MODELING FRONTIER — O(1) SESSION CATCHUP & GATE STATUS (v2.2)")
+        print("MATH MODELING FRONTIER — O(1) SESSION CATCHUP & GATE STATUS (v2.3)")
         print("=" * 72)
         print(
             f"Relay   : handoff.md={'OK' if handoff_meta['exists'] else 'MISSING'} "

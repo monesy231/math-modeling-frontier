@@ -16,11 +16,16 @@ Key journal conventions baked into code (zero prompt bloat):
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple, Union
 
 import matplotlib as mpl
+
+if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+    mpl.use("Agg")
+
 import matplotlib.pyplot as plt
 import numpy as np
 from cycler import cycler
@@ -214,6 +219,18 @@ def create_journal_fig(
     return plt.subplots(nrows, ncols, figsize=(w_in, h_in), **subplots_kw)
 
 
+def _panel_tag(idx: int, upper: bool) -> str:
+    chars: List[str] = []
+    n = idx
+    base = ord("A") if upper else ord("a")
+    while True:
+        chars.append(chr(base + (n % 26)))
+        n = n // 26 - 1
+        if n < 0:
+            break
+    return "".join(reversed(chars))
+
+
 def label_panels(
     axes: Union[plt.Axes, np.ndarray, Iterable[plt.Axes]],
     style: str = "nature",
@@ -223,12 +240,12 @@ def label_panels(
 ) -> None:
     """Stamp bold journal panel identifiers (`a, b, c` for Nature; `A, B, C` for Science/PNAS)."""
     flat_axes = [axes] if isinstance(axes, plt.Axes) else list(np.ravel(axes))
-    base = ord("a") if style.lower() == "nature" else ord("A")
+    upper = style.lower() != "nature"
     for idx, ax in enumerate(flat_axes):
         ax.text(
             x,
             y,
-            chr(base + idx),
+            _panel_tag(idx, upper=upper),
             transform=ax.transAxes,
             fontsize=fontsize,
             fontweight="bold",
@@ -382,6 +399,10 @@ def plot_tornado(
     """Render a publication-grade sorted horizontal tornado chart for sensitivity analysis."""
     lows = np.asarray(low_deltas, dtype=float)
     highs = np.asarray(high_deltas, dtype=float)
+    if len(labels) != len(lows) or len(labels) != len(highs):
+        raise ValueError(
+            f"plot_tornado length mismatch: labels={len(labels)}, low_deltas={len(lows)}, high_deltas={len(highs)}"
+        )
     spans = np.abs(highs - lows)
     order = np.argsort(spans)  # Largest impact at top
 

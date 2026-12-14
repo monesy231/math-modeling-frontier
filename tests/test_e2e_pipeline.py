@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-End-to-end test suite for math-modeling-frontier v2.2 scripts:
+End-to-end test suite for math-modeling-frontier v2.3 scripts:
   - init_project.py (O(1) workspace + Prompt Traceability + Parameter Provenance + Wave Duty Matrix + SHA-256 raw seal)
   - session_catchup.py (O(1) crash/compaction recovery, --refresh-handoff self-heal, --compound digest, dirty-git guard, goal-backward Gates 1-6)
   - package_support.py (byte-reproducible blind-clean Support ZIP builder with raw SHA-256 exclusion & size cap)
@@ -1346,7 +1346,7 @@ Unfortunately, the stationary kernel is merely valid within $\pm 10\%$ perturbat
         self.assertIn("name: math-modeling-frontier", fm)
         self.assertIn("license: MIT", fm)
         self.assertIn("compatibility:", fm)
-        self.assertIn('version: "2.2"', fm)
+        self.assertIn('version: "2.3"', fm)
         m_desc = re.search(r"description:\s*>-\n((?:\s+.*\n)+)", fm)
         self.assertIsNotNone(m_desc, "SKILL.md frontmatter missing multiline description")
         desc = " ".join(ln.strip() for ln in m_desc.group(1).splitlines())
@@ -1691,6 +1691,170 @@ Unfortunately, the stationary kernel is merely valid within $\pm 10\%$ perturbat
         comp_txt = compound_md.read_text(encoding="utf-8")
         self.assertIn("Post-Contest Compound Retrospective", comp_txt)
         self.assertIn("Always verify BibTeX keys before compile.", comp_txt)
+
+    def test_17_v23_zero_error_hardening_tex_comments_pdf_unresolved_bom_and_preflight(self) -> None:
+        import pymupdf as fitz  # type: ignore
+
+        # 1. plot_style >26 panel tags & plot_tornado length mismatch guard
+        sys.path.insert(0, str(SCRIPTS_DIR))
+        try:
+            import plot_style as ps
+        finally:
+            if str(SCRIPTS_DIR) in sys.path:
+                sys.path.remove(str(SCRIPTS_DIR))
+
+        self.assertEqual(ps._panel_tag(0, upper=False), "a")
+        self.assertEqual(ps._panel_tag(25, upper=False), "z")
+        self.assertEqual(ps._panel_tag(26, upper=False), "aa")
+        self.assertEqual(ps._panel_tag(27, upper=True), "AB")
+        fig_err, ax_err = ps.create_journal_fig(1, 1, width="single", height=2.0)
+        with self.assertRaises(ValueError):
+            ps.plot_tornado(ax_err, ["A", "B"], [-1.0], [1.0, 2.0])
+        ps.plt.close(fig_err)
+
+        # 2. Scaffold + UTF-8-BOM (utf-8-sig) across 00_plan.md, handoff.md, 01_log.md, 作品说明单.md & metrics JSON
+        self.assertEqual(run_py(INIT_SCRIPT, str(self.root)).returncode, 0)
+        self._write_confirmed_plan(self.root / "00_plan.md")
+        plan_path = self.root / "00_plan.md"
+        handoff_path = self.root / "handoff.md"
+        log_path = self.root / "01_log.md"
+        plan_path.write_text(plan_path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+        handoff_path.write_text(handoff_path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+        log_path.write_text(log_path.read_text(encoding="utf-8") + "\n- BOM log entry.\n", encoding="utf-8-sig")
+        (self.root / "作品说明单.md").write_text(
+            "## 02 一句话概述\n这是一条带UTF-8-BOM头且在首行声明标题的合规作品一句话概述。\n",
+            encoding="utf-8-sig",
+        )
+        metrics_dir = self.root / "03_outputs" / "metrics"
+        paper_dir = self.root / "04_paper"
+        (metrics_dir / "bom_score.json").write_text('{"gain": 14.2}', encoding="utf-8-sig")
+        self.assertEqual(
+            run_py(SYNC_SCRIPT, "--metrics-dir", str(metrics_dir), "--paper-dir", str(paper_dir)).returncode, 0
+        )
+
+        # 3. Mid-line TeX '%' comments (preserving '\%', '\\', and '\url{...%20...}') MUST NOT false-positive
+        (paper_dir / "refs.bib").write_text(
+            "@article{real2025,\n  title={Valid},\n  author={Doe, J.},\n  year={2025}\n}\n",
+            encoding="utf-8-sig",
+        )
+        tex_path = paper_dir / "main.tex"
+        tex_path.write_text(
+            "\\documentclass{article}\n\\input{generated_metrics.tex}\n\\begin{document}\n"
+            "\\section{Model}\\label{sec:m}\n"
+            "Gain is \\ValBomScoreGain{}\\% (Sec.~\\ref{sec:m}, \\cite{real2025}, "
+            "\\url{https://example.org/a%20b}) \\\\% \\ref{old_deleted} \\cite{ghost99} \\ValDeletedMacro With the rapid development of\n"
+            "\\bibliography{refs}\n\\end{document}\n",
+            encoding="utf-8-sig",
+        )
+
+        # 4. Compiled PDF with unresolved 'Table ??' or '[?]' MUST hard-fail with PDF_UNRESOLVED_REF_OR_CITE
+        pdf_path = paper_dir / "main.pdf"
+        doc_bad = fitz.open()
+        doc_bad.new_page().insert_text((72, 100), "Results in Table ?? and prior work [?] confirm convergence.")
+        doc_bad.save(str(pdf_path))
+        doc_bad.close()
+
+        res_unref = run_py(
+            AUDIT_SCRIPT,
+            str(tex_path),
+            "--plan",
+            str(plan_path),
+            "--check-handoff",
+            str(handoff_path),
+            "--project-root",
+            str(self.root),
+            "--metrics-dir",
+            str(metrics_dir),
+            "--pdf",
+            str(pdf_path),
+        )
+        self.assertEqual(res_unref.returncode, 2)
+        self.assertIn("PDF_UNRESOLVED_REF_OR_CITE", res_unref.stdout)
+        self.assertNotIn("BROKEN_REF", res_unref.stdout)
+        self.assertNotIn("BROKEN_CITE", res_unref.stdout)
+        self.assertNotIn("UNDEFINED_METRIC_MACRO", res_unref.stdout)
+        self.assertNotIn("AI_SLOP", res_unref.stdout)
+        self.assertNotIn("JSON PARSE ERROR", res_unref.stdout)
+
+        # Fix PDF text -> clean PASS
+        doc_ok = fitz.open()
+        doc_ok.new_page().insert_text((72, 100), "Results in Table 1 and prior work [1] confirm convergence.")
+        doc_ok.save(str(pdf_path))
+        doc_ok.close()
+        res_clean = run_py(
+            AUDIT_SCRIPT,
+            str(tex_path),
+            "--plan",
+            str(plan_path),
+            "--check-handoff",
+            str(handoff_path),
+            "--project-root",
+            str(self.root),
+            "--metrics-dir",
+            str(metrics_dir),
+            "--pdf",
+            str(pdf_path),
+        )
+        self.assertEqual(res_clean.returncode, 0, res_clean.stdout)
+
+        # 5. session_catchup.py relative --paper/--pdf from outside cwd + missing override failure
+        outside_cwd = Path(tempfile.gettempdir())
+        res_rel_ok = run_py(
+            CATCHUP_SCRIPT,
+            str(self.root),
+            "--paper",
+            "04_paper/main.tex",
+            "--pdf",
+            "04_paper/main.pdf",
+            "--json",
+            cwd=outside_cwd,
+        )
+        self.assertEqual(res_rel_ok.returncode, 0, res_rel_ok.stdout + res_rel_ok.stderr)
+        rel_payload = json.loads(res_rel_ok.stdout)
+        self.assertEqual(rel_payload["artifacts"]["manuscript_files"], ["04_paper/main.tex"])
+        self.assertEqual(rel_payload["artifacts"]["pdf_files"], ["04_paper/main.pdf"])
+
+        res_missing_ov = run_py(
+            CATCHUP_SCRIPT,
+            str(self.root),
+            "--gate",
+            "1",
+            "--pdf",
+            "04_paper/nonexistent.pdf",
+            cwd=outside_cwd,
+        )
+        self.assertEqual(res_missing_ov.returncode, 2)
+        self.assertIn("PDF_OVERRIDE_MISSING", res_missing_ov.stdout)
+
+        # 6. package_support.py excludes compound_retrospective.md AND blocks local path leaks at preflight
+        self.assertEqual(
+            run_py(
+                CATCHUP_SCRIPT,
+                str(self.root),
+                "--compound",
+                "--compound-out",
+                "03_outputs/compound_retrospective.md",
+            ).returncode,
+            0,
+        )
+        (self.root / "01_data" / "clean" / "ok.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+        leaky_py = self.root / "02_src" / "leaky_path.py"
+        leaky_py.write_text('DATA = r"C:\\Users\\zjp\\secret.csv"\n', encoding="utf-8")
+        out_zip = self.root / "03_outputs" / "support_materials.zip"
+        res_pf_fail = run_py(PACKAGE_SCRIPT, str(self.root), "--out", str(out_zip))
+        self.assertEqual(res_pf_fail.returncode, 2)
+        self.assertIn("PREFLIGHT FAIL", res_pf_fail.stdout)
+        self.assertFalse(out_zip.exists())
+
+        leaky_py.write_text("DATA = '01_data/clean/ok.csv'\n", encoding="utf-8")
+        res_pf_ok = run_py(PACKAGE_SCRIPT, str(self.root), "--out", str(out_zip))
+        self.assertEqual(res_pf_ok.returncode, 0, res_pf_ok.stdout)
+        with zipfile.ZipFile(out_zip, "r") as zf:
+            znames = set(zf.namelist())
+        self.assertNotIn("03_outputs/compound_retrospective.md", znames)
+        self.assertEqual(
+            run_py(AUDIT_SCRIPT, "--check-zip", str(out_zip), "--project-root", str(self.root)).returncode, 0
+        )
 
 
 if __name__ == "__main__":

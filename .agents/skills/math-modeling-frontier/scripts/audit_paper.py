@@ -6,7 +6,7 @@ Defensive / AI-Slop / Cheap-Table Signals), PDF Page Renderer & Full Math-Token
 Scanner, Body-vs-Appendix Page-Limit Gate, Field-by-Field 00_plan.md Live-Rule
 Gate, Cross-Artifact Freshness & Orphan-Table Guard, Deliverable CSV/HTML Payload
 Auditor, Support-ZIP Packager/Auditor, BibTeX & Macro-Wiring Verifier, and O(1)
-`handoff.md` Relay Validator (v2.2).
+`handoff.md` Relay Validator (v2.3).
 
 Exit code:
   0 = Stage 1 / Handoff / Plan checks PASS
@@ -116,6 +116,25 @@ TEX_SECTION_RX = re.compile(r"\\(?:sub){0,2}section\*?(?:\[[^\]]*\])?\{([^}]+)\}
 MD_SECTION_RX = re.compile(r"^\s{0,3}#{1,3}\s+(.+?)\s*$")
 CODE_ENV_START_RX = re.compile(r"\\begin\{(?:verbatim|lstlisting|minted)\*?\}")
 CODE_ENV_END_RX = re.compile(r"\\end\{(?:verbatim|lstlisting|minted)\*?\}")
+_TEX_URL_MASK_RX = re.compile(r"\\(?:url|href)\{[^}]*\}")
+_TEX_COMMENT_RX = re.compile(r"(?<!\\)((?:\\\\)*)%.*$")
+
+
+def _strip_tex_comment(line: str) -> str:
+    """Strip unescaped mid-line LaTeX '%' comments while preserving '\\%', '\\\\', and '\\url{...%20...}'."""
+    if "%" not in line:
+        return line
+    saved_urls: List[str] = []
+
+    def _save(m: re.Match[str]) -> str:
+        saved_urls.append(m.group(0))
+        return f"\x00URL{len(saved_urls) - 1}\x00"
+
+    masked = _TEX_URL_MASK_RX.sub(_save, line)
+    stripped = _TEX_COMMENT_RX.sub(r"\1", masked)
+    for idx, orig in enumerate(saved_urls):
+        stripped = stripped.replace(f"\x00URL{idx}\x00", orig)
+    return stripped
 
 # Mandatory field-by-field live official rule schema for 00_plan.md Sec. 0
 REQUIRED_PLAN_RULE_FIELDS: List[Tuple[str, str]] = [
@@ -301,7 +320,7 @@ def check_prose_integrity_and_companion_rules(
     any_h2_rx = re.compile(r"^\s*##\s+")
 
     for path in files:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
         hard_fails.extend(_check_markdown_inline_math_balance(path, text))
         lines = text.splitlines()
 
@@ -366,7 +385,7 @@ def scan_patterns(
     compiled = [(code, re.compile(pat, flags)) for code, pat in patterns]
     hits: List[Tuple[str, int, str, str, str]] = []
     for path in files:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
         for lineno, line in enumerate(text.splitlines(), start=1):
             for code, rx in compiled:
                 m = rx.search(line)
@@ -420,6 +439,10 @@ def scan_stage2_section_aware(
                 if in_code_env:
                     if CODE_ENV_END_RX.search(line):
                         in_code_env = False
+                    continue
+                line = _strip_tex_comment(line)
+                stripped = line.strip()
+                if not stripped:
                     continue
                 m_sec = TEX_SECTION_RX.search(line)
                 if m_sec:
@@ -753,7 +776,7 @@ def check_plan_live_rules(plan_path: Optional[Path]) -> Tuple[List[str], List[st
     if not plan_path.is_file():
         return [f"[PLAN_MISSING] 00_plan.md not found at: {plan_path}"], []
 
-    text = plan_path.read_text(encoding="utf-8", errors="replace")
+    text = plan_path.read_text(encoding="utf-8-sig", errors="replace")
     lines = text.splitlines()
     sec0_lines: List[Tuple[int, str]] = []
     in_sec0 = False
@@ -877,7 +900,7 @@ def validate_handoff(
         return [f"[HANDOFF_MISSING] File not found: {handoff_path}"], info
 
     root = project_root.resolve() if project_root else handoff_path.resolve().parent
-    lines = handoff_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = handoff_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     info.append(f"  - File: {handoff_path} | Lines: {len(lines)}/{max_lines}")
 
     if len(lines) > max_lines:
@@ -1027,7 +1050,7 @@ def check_latex_refs_and_figs(
 
     tex_dirs: Set[Path] = set()
     for path in files:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
         is_tex = path.suffix.lower() == ".tex"
         if is_tex and path.name != "generated_metrics.tex" and "generated_tables" not in path.parts:
             tex_dirs.add(path.resolve().parent)
@@ -1042,6 +1065,9 @@ def check_latex_refs_and_figs(
                 if in_code_env:
                     if CODE_ENV_END_RX.search(line):
                         in_code_env = False
+                    continue
+                line = _strip_tex_comment(line)
+                if not line.strip():
                     continue
             non_comment_lines.append(line)
             for m in label_rx.finditer(line):
@@ -1092,7 +1118,7 @@ def check_latex_refs_and_figs(
         bib_entry_rx = re.compile(r"@([A-Za-z]+)\s*[\(\{]\s*([^,\s\}]+)\s*,")
         ignored_bib_types = {"string", "preamble", "comment"}
         for bf in sorted(bib_files_on_disk):
-            b_txt = bf.read_text(encoding="utf-8", errors="replace")
+            b_txt = bf.read_text(encoding="utf-8-sig", errors="replace")
             for m_be in bib_entry_rx.finditer(b_txt):
                 if m_be.group(1).lower() not in ignored_bib_types:
                     defined_cite_keys.add(m_be.group(2).strip())
@@ -1342,6 +1368,15 @@ def check_pdf_metadata(
             hard_fails.append(
                 f"[PDF_UNRENDERED_LATEX] {pdf_path.name} page {pno} contains raw uncompiled LaTeX '{m_latex.group(0)}' | {snippet}"
             )
+        unresolved_ref_rx = re.compile(
+            r"(?:\[\?\]|\b(?:Fig(?:\.|ure)?|Tab(?:\.|le)?|Eq(?:\.|uation)?|Sec(?:\.|tion)?|Theorem|Lemma|Proposition|Corollary|Algorithm|Appendix)s?\s*~?\s*\(?\?\?\)?|(?:图|表|式|公式|第)\s*\(?\?\?\)?(?:\s*[节章页])?)"
+        )
+        m_unref = unresolved_ref_rx.search(scan_text)
+        if m_unref:
+            u_snip = scan_text[max(0, m_unref.start() - 20): min(len(scan_text), m_unref.end() + 30)].replace("\n", " ")
+            hard_fails.append(
+                f"[PDF_UNRESOLVED_REF_OR_CITE] {pdf_path.name} page {pno} contains unresolved reference/citation marker '{m_unref.group(0)}' (run bibtex/pdflatex twice!) | {u_snip}"
+            )
     if code_appendix_exempt_pages > 0:
         info_lines.append(
             f"  - Appendix source-listing pages exempted from LaTeX scan: {code_appendix_exempt_pages} page(s) (body & prose formulas still checked)"
@@ -1474,7 +1509,7 @@ def verify_raw_data_integrity(project_root: Path, require_seal: bool = True) -> 
         return fails, warns, info
 
     try:
-        payload = json.loads(seal_path.read_text(encoding="utf-8"))
+        payload = json.loads(seal_path.read_text(encoding="utf-8-sig"))
         sealed_files: Dict[str, Dict[str, object]] = payload.get("files", {})
     except Exception as exc:
         return [f"[RAW_SEAL_CORRUPT] Could not parse {seal_path}: {exc}"], warns, info
@@ -1702,7 +1737,7 @@ def check_metrics_and_table_provenance(
     for path in files:
         if path.suffix.lower() != ".tex" or path.name == "generated_metrics.tex" or "generated_tables" in path.parts:
             continue
-        t_text = path.read_text(encoding="utf-8", errors="replace")
+        t_text = path.read_text(encoding="utf-8-sig", errors="replace")
         in_code = False
         for lineno, line in enumerate(t_text.splitlines(), start=1):
             if line.lstrip().startswith("%"):
@@ -1713,6 +1748,9 @@ def check_metrics_and_table_provenance(
             if in_code:
                 if CODE_ENV_END_RX.search(line):
                     in_code = False
+                continue
+            line = _strip_tex_comment(line)
+            if not line.strip():
                 continue
             if metrics_input_rx.search(line):
                 has_metrics_input = True
@@ -1759,9 +1797,20 @@ def check_metrics_and_table_provenance(
     for path in files:
         if path.suffix.lower() != ".tex":
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        in_code = False
         for lineno, line in enumerate(text.splitlines(), start=1):
             if line.lstrip().startswith("%"):
+                continue
+            if CODE_ENV_START_RX.search(line):
+                in_code = True
+                continue
+            if in_code:
+                if CODE_ENV_END_RX.search(line):
+                    in_code = False
+                continue
+            line = _strip_tex_comment(line)
+            if not line.strip():
                 continue
             for m in tbl_input_rx.finditer(line):
                 raw_ref = m.group(1).strip()
@@ -1779,7 +1828,7 @@ def check_metrics_and_table_provenance(
     manifest_path = metrics_dir / "_sync_manifest.json"
     if manifest_path.is_file():
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
             for prev_json in manifest.get("json_sources", []):
                 if prev_json not in live_json_names:
                     fails.append(
@@ -1809,7 +1858,7 @@ def summarize_metrics(metrics_dir: Optional[Path]) -> List[str]:
     for p in files:
         if p.suffix.lower() == ".json":
             try:
-                data = json.loads(p.read_text(encoding="utf-8"))
+                data = json.loads(p.read_text(encoding="utf-8-sig"))
                 keys = list(data.keys())[:8] if isinstance(data, dict) else [f"list(len={len(data)})"]
                 lines.append(f"  - {p.name}: keys={keys}")
             except Exception as exc:
@@ -2170,7 +2219,7 @@ def check_support_zips(
         seal_file = root_res / "01_data" / ".raw_checksums.json"
         if seal_file.is_file():
             try:
-                payload = json.loads(seal_file.read_text(encoding="utf-8"))
+                payload = json.loads(seal_file.read_text(encoding="utf-8-sig"))
                 for rel_k, meta in payload.get("files", {}).items():
                     dig = str(meta.get("sha256", "")).strip()
                     if dig:
@@ -2188,6 +2237,8 @@ def check_support_zips(
         "01_log.md",
         "01_findings.md",
         "02_progress.md",
+        "compound_retrospective.md",
+        "_compound_retrospective.md",
         "_sync_manifest.json",
         ".raw_checksums.json",
     }
@@ -2367,7 +2418,7 @@ def main() -> int:
     ban_terms = [t.strip() for t in args.ban_terms.split(",") if t.strip()]
     total_hard_fails = 0
     print("=" * 72)
-    print("MATH MODELING FRONTIER AUDIT & RELAY VALIDATOR (v2.2)")
+    print("MATH MODELING FRONTIER AUDIT & RELAY VALIDATOR (v2.3)")
     print("=" * 72)
 
     # ---- OPTIONAL: O(1) HANDOFF RELAY CHECK ----

@@ -10,7 +10,7 @@ compatibility: >-
   Requires Python 3.9+ (optional matplotlib, numpy, pymupdf for journal figures
   and PDF rendering).
 metadata:
-  version: "2.2"
+  version: "2.3"
 ---
 
 # Math Modeling Frontier Workflow

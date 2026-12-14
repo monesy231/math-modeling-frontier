@@ -35,7 +35,7 @@ def seal_raw_data(root: Path, force: bool = False) -> Path:
     existing_files: Dict[str, Dict[str, object]] = {}
     if seal_path.is_file() and not force:
         try:
-            prev = json.loads(seal_path.read_text(encoding="utf-8"))
+            prev = json.loads(seal_path.read_text(encoding="utf-8-sig"))
             existing_files = dict(prev.get("files", {}))
         except Exception:
             existing_files = {}
