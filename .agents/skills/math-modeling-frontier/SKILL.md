@@ -7,10 +7,10 @@ description: >-
   plotting, and drafting mathematical modeling papers and submission packages.
 license: MIT
 compatibility: >-
-  Requires Python 3.9+ (optional matplotlib, numpy, pymupdf for journal figures
-  and PDF rendering).
+  Requires Python 3.10+ (matplotlib, numpy, and pymupdf recommended for Step 3
+  journal figures and Step 6 PDF page rendering).
 metadata:
-  version: "2.3"
+  version: "2.4"
 ---
 
 # Math Modeling Frontier Workflow

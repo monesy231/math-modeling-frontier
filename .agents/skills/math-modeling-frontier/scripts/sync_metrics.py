@@ -25,7 +25,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 DIGIT_WORDS = {
     "0": "Zero",
@@ -73,23 +73,27 @@ def to_latex_macro_name(parts: List[str]) -> str:
     return f"Val{stem}"
 
 
+_LATEX_ESCAPE_MAP = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+_LATEX_ESCAPE_RX = re.compile(r"[\\&%$#_{}~^]")
+_BAD_CSV_TOKEN_RX = re.compile(
+    r"^(?:[+-]?nan|[+-]?inf|[+-]?infinity|null|none|#n/a|#div/0!|#value!|#ref!|#name\?)$",
+    re.IGNORECASE,
+)
+
+
 def escape_latex(text: str) -> str:
-    replacements = [
-        ("\\", r"\textbackslash{}"),
-        ("&", r"\&"),
-        ("%", r"\%"),
-        ("$", r"\$"),
-        ("#", r"\#"),
-        ("_", r"\_"),
-        ("{", r"\{"),
-        ("}", r"\}"),
-        ("~", r"\textasciitilde{}"),
-        ("^", r"\textasciicircum{}"),
-    ]
-    out = text
-    for old, new in replacements:
-        out = out.replace(old, new)
-    return out
+    return _LATEX_ESCAPE_RX.sub(lambda m: _LATEX_ESCAPE_MAP[m.group(0)], text)
 
 
 def format_scalar(val: Any, decimals: int) -> str:
@@ -101,7 +105,8 @@ def format_scalar(val: Any, decimals: int) -> str:
         if math.isnan(val) or math.isinf(val):
             raise ValueError(f"Invalid non-finite float in metrics: {val}")
         if val != 0.0 and abs(val) < 1e-3:
-            return f"{val:.2e}"
+            mant, exp = f"{val:.2e}".split("e")
+            return rf"\ensuremath{{{mant} \times 10^{{{int(exp)}}}}}"
         return f"{val:.{decimals}f}"
     return escape_latex(str(val))
 
@@ -156,7 +161,21 @@ def csv_to_booktabs(
         return "% Empty table source\n"
 
     headers = [h.strip() for h in rows[0]]
-    body = [r for r in rows[1:] if any(cell.strip() for cell in r)]
+    for c_idx, h in enumerate(headers):
+        if _BAD_CSV_TOKEN_RX.match(h):
+            raise ValueError(f"Invalid non-finite/error header token '{h}' in {csv_path.name} col {c_idx + 1}")
+    body: List[List[str]] = []
+    for raw_lineno, r in enumerate(rows[1:], start=2):
+        if not any(cell.strip() for cell in r):
+            continue
+        for c_idx, cell in enumerate(r):
+            s_cell = cell.strip()
+            if _BAD_CSV_TOKEN_RX.match(s_cell):
+                col_lbl = headers[c_idx] if c_idx < len(headers) else f"col_{c_idx + 1}"
+                raise ValueError(
+                    f"Invalid non-finite/error token '{s_cell}' in {csv_path.name}:{raw_lineno} ({col_lbl})"
+                )
+        body.append(r)
     ncols = len(headers)
 
     col_numeric: List[bool] = []
@@ -169,7 +188,7 @@ def csv_to_booktabs(
         col_numeric.append(is_num)
         col_nums.append(vals)
 
-    best_cells: Dict[int, int] = {}
+    best_cells: Dict[int, Set[int]] = {}
     for c, h in enumerate(headers):
         mode = bold_rules.get(h.lower())
         if not mode:
@@ -177,8 +196,8 @@ def csv_to_booktabs(
         valid = [(r_idx, v) for r_idx, v in enumerate(col_nums[c]) if v is not None]
         if not valid:
             continue
-        best_row = min(valid, key=lambda t: t[1])[0] if mode == "min" else max(valid, key=lambda t: t[1])[0]
-        best_cells[c] = best_row
+        best_val = min(v for _, v in valid) if mode == "min" else max(v for _, v in valid)
+        best_cells[c] = {r_idx for r_idx, v in valid if math.isclose(v, best_val, rel_tol=0.0, abs_tol=1e-12)}
 
     col_spec = "".join("r" if is_num else "l" for is_num in col_numeric)
     lines = [
@@ -197,7 +216,7 @@ def csv_to_booktabs(
                 cell_str = format_scalar(col_nums[c][r_idx], decimals)
             else:
                 cell_str = escape_latex(raw)
-            if best_cells.get(c) == r_idx:
+            if r_idx in best_cells.get(c, set()):
                 cell_str = f"\\textbf{{{cell_str}}}"
             cells.append(cell_str)
         lines.append(" & ".join(cells) + r" \\")
@@ -260,10 +279,14 @@ def main() -> int:
     collisions: List[Tuple[str, str, str]] = []
 
     for jf in json_files:
-        data = json.loads(jf.read_text(encoding="utf-8-sig"))
-        validate_finite_json(data, [jf.stem])
-        entries: List[Tuple[str, str, str]] = []
-        flatten_json(data, [jf.stem], args.decimals, entries)
+        try:
+            data = json.loads(jf.read_text(encoding="utf-8-sig"))
+            validate_finite_json(data, [jf.stem])
+            entries: List[Tuple[str, str, str]] = []
+            flatten_json(data, [jf.stem], args.decimals, entries)
+        except ValueError as exc:
+            print(f"[ERROR] {jf.name}: {exc}")
+            return 2
         for macro, val, src in entries:
             if macro in seen_macros:
                 collisions.append((macro, seen_macros[macro], src))
@@ -304,10 +327,17 @@ def main() -> int:
                 print(f"[PRUNE] Removed orphan table without source CSV: {existing_tex}")
 
     if csv_files:
-        tables_dir.mkdir(parents=True, exist_ok=True)
+        rendered_tables: List[Tuple[Path, Path, str]] = []
         for cf in csv_files:
-            out_tex = tables_dir / f"{cf.stem}.tex"
-            out_tex.write_text(csv_to_booktabs(cf, args.decimals, bold_rules), encoding="utf-8")
+            try:
+                table_tex = csv_to_booktabs(cf, args.decimals, bold_rules)
+            except ValueError as exc:
+                print(f"[ERROR] {exc}")
+                return 2
+            rendered_tables.append((cf, tables_dir / f"{cf.stem}.tex", table_tex))
+        tables_dir.mkdir(parents=True, exist_ok=True)
+        for cf, out_tex, table_tex in rendered_tables:
+            out_tex.write_text(table_tex, encoding="utf-8")
             csv_to_table[cf.name] = f"generated_tables/{cf.stem}.tex"
             print(f"[TABLE] {cf.name} -> {out_tex}")
 

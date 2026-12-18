@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-End-to-end test suite for math-modeling-frontier v2.3 scripts:
+End-to-end test suite for math-modeling-frontier v2.4 scripts:
   - init_project.py (O(1) workspace + Prompt Traceability + Parameter Provenance + Wave Duty Matrix + SHA-256 raw seal)
   - session_catchup.py (O(1) crash/compaction recovery, --refresh-handoff self-heal, --compound digest, dirty-git guard, goal-backward Gates 1-6)
   - package_support.py (byte-reproducible blind-clean Support ZIP builder with raw SHA-256 exclusion & size cap)
@@ -1346,7 +1346,8 @@ Unfortunately, the stationary kernel is merely valid within $\pm 10\%$ perturbat
         self.assertIn("name: math-modeling-frontier", fm)
         self.assertIn("license: MIT", fm)
         self.assertIn("compatibility:", fm)
-        self.assertIn('version: "2.3"', fm)
+        self.assertIn("Python 3.10+", fm)
+        self.assertIn('version: "2.4"', fm)
         m_desc = re.search(r"description:\s*>-\n((?:\s+.*\n)+)", fm)
         self.assertIsNotNone(m_desc, "SKILL.md frontmatter missing multiline description")
         desc = " ".join(ln.strip() for ln in m_desc.group(1).splitlines())
@@ -1855,6 +1856,213 @@ Unfortunately, the stationary kernel is merely valid within $\pm 10\%$ perturbat
         self.assertEqual(
             run_py(AUDIT_SCRIPT, "--check-zip", str(out_zip), "--project-root", str(self.root)).returncode, 0
         )
+
+    def test_18_v24_baseline_zip_csv_nan_escape_monochrome_multifile_and_appendix(self) -> None:
+        import pymupdf as fitz  # type: ignore
+
+        sys.path.insert(0, str(SCRIPTS_DIR))
+        try:
+            import audit_paper as ap
+            import plot_style as ps
+            import sync_metrics as sm
+        finally:
+            if str(SCRIPTS_DIR) in sys.path:
+                sys.path.remove(str(SCRIPTS_DIR))
+
+        # 1. sync_metrics.py: single-pass escape_latex, \ensuremath scientific notation, tied bold-best, and CSV NaN abort
+        self.assertEqual(sm.escape_latex(r"C:\path\to_file"), r"C:\textbackslash{}path\textbackslash{}to\_file")
+        self.assertNotIn(r"\{\}", sm.escape_latex(r"C:\path\to_file"))
+        self.assertEqual(sm.format_scalar(1.23e-4, 2), r"\ensuremath{1.23 \times 10^{-4}}")
+
+        self.assertEqual(run_py(INIT_SCRIPT, str(self.root)).returncode, 0)
+        self._write_confirmed_plan(self.root / "00_plan.md")
+        mdir = self.root / "03_outputs" / "metrics"
+        pdir = self.root / "04_paper"
+
+        (mdir / "ties.csv").write_text(
+            "Model,RMSE\nA,1.250\nB,1.250\nC,1.800\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            run_py(SYNC_SCRIPT, "--metrics-dir", str(mdir), "--paper-dir", str(pdir), "--bold-best", "RMSE:min").returncode,
+            0,
+        )
+        ties_tex = (pdir / "generated_tables" / "ties.tex").read_text(encoding="utf-8")
+        self.assertEqual(ties_tex.count(r"\textbf{1.25}"), 2)
+
+        # NaN / Infinity inside metrics/*.csv MUST abort sync_metrics, audit_paper, and session_catchup Gate 2
+        (mdir / "bad_table.csv").write_text("Model,RMSE\nBase,1.0\nBad,NaN\n", encoding="utf-8")
+        res_csv_nan = run_py(SYNC_SCRIPT, "--metrics-dir", str(mdir), "--paper-dir", str(pdir))
+        self.assertEqual(res_csv_nan.returncode, 2)
+        (pdir / "probe.tex").write_text("\\documentclass{article}\n\\begin{document}\nOk.\n\\end{document}\n", encoding="utf-8")
+        res_aud_nan = run_py(AUDIT_SCRIPT, str(pdir / "probe.tex"), "--metrics-dir", str(mdir))
+        self.assertEqual(res_aud_nan.returncode, 2)
+        self.assertIn("METRIC_NAN_OR_INF", res_aud_nan.stdout)
+        (mdir / "bad_table.csv").unlink()
+        (pdir / "probe.tex").unlink()
+
+        # 2. plot_style.py: monochrome=True applies to ALL 6 custom plotting primitives
+        ps.apply_academic_style("en", monochrome=True)
+        fig_m, axes_m = ps.create_journal_fig(1, 4, width="double", height=2.2)
+        ps.plot_with_ci(axes_m[0], [0, 1], [1, 2], [0.9, 1.9], [1.1, 2.1], "S1", series_idx=0)
+        ps.direct_label(axes_m[0], 1, 2, "Tag", series_idx=1)
+        ps.plot_delta_bars(axes_m[1], ["A", "B"], [0.4, -0.3])
+        ps.plot_tornado(axes_m[2], ["P1", "P2"], [-1.0, -2.0], [1.2, 2.4])
+        ps.plot_diverging_heatmap(axes_m[3], np.array([[-0.8, 0.0], [0.2, 0.9]]), ["X1", "X2"], ["Y1", "Y2"])
+        mono_hex_set = {c.lower() for c in ps.JOURNAL_COLORS_MONOCHROME} | {"#262626", "#a6a6a6", "#b3b3b3"}
+        self.assertIn(axes_m[0].lines[0].get_color().lower(), mono_hex_set)
+        self.assertIn(axes_m[0].texts[0].get_color().lower(), mono_hex_set)
+        for patch in list(axes_m[1].patches) + list(axes_m[2].patches):
+            self.assertIn(matplotlib.colors.to_hex(patch.get_facecolor()).lower(), mono_hex_set)
+        fig_pipe, ax_pipe = ps.create_journal_fig(1, 1, width="single", height=1.8)
+        ps.plot_pipeline_diagram(ax_pipe, [("S1", "Clean"), ("S2", "Solve")], feedback_edge=(1, 0, "Refine"))
+        ps.plt.close(fig_m)
+        ps.plt.close(fig_pipe)
+        ps.apply_academic_style("en", monochrome=False)
+
+        # 3. baseline.json Support ZIP roundtrip + atomic --max-mb cleanup + domain-term safety
+        (self.root / "01_data" / "clean" / "clean.csv").write_text("x,y\n1,2\n", encoding="utf-8")
+        (self.root / "02_src" / "run_baseline.py").write_text(
+            "# Power grid circuit breaker & MARL subagent dispatch at airport Gate M (Power [W], Cap [F])\n"
+            "from pathlib import Path\n"
+            'Path("03_outputs/metrics/baseline.json").write_text("{\\"rmse\\": 0.42}")\n',
+            encoding="utf-8",
+        )
+        (mdir / "baseline.json").write_text('{"rmse": 0.42}', encoding="utf-8")
+        self.assertEqual(run_py(SYNC_SCRIPT, "--metrics-dir", str(mdir), "--paper-dir", str(pdir)).returncode, 0)
+
+        oversized_zip = self.root / "03_outputs" / "oversized.zip"
+        res_over = run_py(PACKAGE_SCRIPT, str(self.root), "--out", str(oversized_zip), "--max-mb", "0.0001")
+        self.assertEqual(res_over.returncode, 2)
+        self.assertFalse(oversized_zip.exists(), "Oversized Support ZIP must not remain on disk after --max-mb failure")
+
+        sup_zip = self.root / "03_outputs" / "support_materials.zip"
+        res_pkg = run_py(PACKAGE_SCRIPT, str(self.root), "--out", str(sup_zip))
+        self.assertEqual(res_pkg.returncode, 0, res_pkg.stdout + res_pkg.stderr)
+        res_chk_zip = run_py(AUDIT_SCRIPT, "--check-zip", str(sup_zip), "--project-root", str(self.root))
+        self.assertEqual(res_chk_zip.returncode, 0, res_chk_zip.stdout)
+
+        # Genuine workflow leak in 02_src/ MUST fail BOTH package_support.py preflight and check_src_paths
+        bad_src = self.root / "02_src" / "leaky_wf.py"
+        bad_src.write_text("# Handed off from 00_plan and [F]/[W] after 3-Attempt Circuit-Breaker\n", encoding="utf-8")
+        self.assertEqual(run_py(PACKAGE_SCRIPT, str(self.root), "--out", str(oversized_zip)).returncode, 2)
+        bad_src.unlink()
+
+        # 4. PDF single-line appendix heading & scoped code-listing exemption reset on Appendix B
+        pdf_single = pdir / "single_app.pdf"
+        doc_s = fitz.open()
+        doc_s.new_page().insert_text((72, 100), "Summary Sheet")
+        doc_s.new_page().insert_text((72, 100), "Table of Contents")
+        for idx in range(4):
+            doc_s.new_page().insert_text((72, 100), f"Body Section {idx + 1}\nAppendix A shows asymptotic stability.")
+        doc_s.new_page().insert_text((72, 100), "Appendix A: Extended Mathematical Proofs\nProof of Lemma 1.")
+        for idx in range(2):
+            doc_s.new_page().insert_text((72, 100), f"Proof continuation {idx + 2}")
+        doc_s.save(str(pdf_single))
+        doc_s.close()
+
+        f_ok, _, i_ok, _ = ap.check_pdf_metadata(pdf_single, [], max_pages=4, body_start_page=3, max_appendix_pages=3)
+        self.assertEqual(f_ok, [], f"Expected 4 body + 3 appendix pages to pass, got: {f_ok} ({i_ok})")
+        f_app_over, _, _, _ = ap.check_pdf_metadata(pdf_single, [], max_pages=4, body_start_page=3, max_appendix_pages=2)
+        self.assertTrue(any("PDF_APPENDIX_OVER_LIMIT" in item for item in f_app_over))
+        pdf_single.unlink()
+
+        pdf_scoped = pdir / "scoped_app.pdf"
+        doc_c = fitz.open()
+        doc_c.new_page().insert_text((72, 100), "Body Page")
+        doc_c.new_page().insert_text((72, 100), "Appendix A\nA.1 Source Code Listings\nsolver.py\nr'\\alpha'")
+        doc_c.new_page().insert_text((72, 100), "Appendix B: Mathematical Proofs\nBroken Table ?? and raw \\in\\mathcal{I}.")
+        doc_c.save(str(pdf_scoped))
+        doc_c.close()
+        f_scoped, _, _, _ = ap.check_pdf_metadata(pdf_scoped, [])
+        self.assertTrue(any("PDF_UNRENDERED_LATEX" in item for item in f_scoped))
+        self.assertTrue(any("PDF_UNRESOLVED_REF_OR_CITE" in item for item in f_scoped))
+        pdf_scoped.unlink()
+
+        # 5. Complete UTF-8-BOM immunity on line-1 headings (extract_plan_max_pages, Abstract, Limitations)
+        bom_dir = Path(self._tmp.name) / "bom_checks"
+        bom_dir.mkdir(parents=True, exist_ok=True)
+        bom_plan = bom_dir / "00_plan.md"
+        bom_plan.write_text(
+            "## 0. Live Official Rules\n"
+            "- **Format & Template**: LaTeX PDF (Source: 00_problem/notice.pdf)\n"
+            "- **Deadline / Window**: 96h (Source: 00_problem/notice.pdf)\n"
+            "- **Hard Page / Word Limit**: 不超过 5 页 (Source: 00_problem/notice.pdf)\n"
+            "- **Anonymity & Metadata**: Blind (Source: 00_problem/notice.pdf)\n"
+            "- **AI Declaration Policy**: Allowed (Source: 00_problem/notice.pdf)\n"
+            "- **Required Extras**: Code (Source: 00_problem/notice.pdf)\n",
+            encoding="utf-8-sig",
+        )
+        self.assertEqual(ap.extract_plan_max_pages(bom_plan)[0], 5)
+
+        bom_abs = bom_dir / "abs.md"
+        bom_abs.write_text(
+            "## Abstract\nIn a 2x2 design, Holm p=0.01 and nested LOO-45 bootstrap under assumed masking function.\n",
+            encoding="utf-8-sig",
+        )
+        abs_sigs, _ = ap.check_stage2_substantive_quality([bom_abs])
+        self.assertTrue(any(s[2] == "ABSTRACT_AUDIT_CLUTTER" for s in abs_sigs))
+
+        bom_lim = bom_dir / "lim.md"
+        bom_lim.write_text(
+            "# Strengths and Limitations\nUnfortunately, this linear bound is for reference only.\n",
+            encoding="utf-8-sig",
+        )
+        lim_hits, lim_supp = ap.scan_stage2_section_aware([bom_lim], ap.DEFENSIVE_PATTERNS)
+        self.assertEqual(lim_hits, [])
+        self.assertEqual(lim_supp, 2)
+
+        # 6. Multi-file LaTeX (\input{sections/...}) resolution in both single-file and directory modes
+        sec_dir = pdir / "sections"
+        sec_dir.mkdir(parents=True, exist_ok=True)
+        main_tex = pdir / "main.tex"
+        main_tex.write_text(
+            "\\documentclass{article}\n\\input{generated_metrics.tex}\n\\begin{document}\n"
+            "Baseline RMSE \\ValBaselineRmse{} from Sec.~\\ref{sec:t1}.\n"
+            "\\input{sections/task1}\n\\input{sections/task2.tex}\n\\input{sections/task3.tex}\n"
+            "\\appendix\n\\input{sections/app_code.tex}\n\\end{document}\n",
+            encoding="utf-8",
+        )
+        filler_500 = " ".join(["coupled differential transport dynamics across marine corridors"] * 75)
+        (sec_dir / "task1.tex").write_text(f"\\section{{Task 1: Acoustic Model}}\\label{{sec:t1}}\n{filler_500}\n", encoding="utf-8")
+        (sec_dir / "task2.tex").write_text(f"\\section{{Task 2: Propagation Model}}\n{filler_500}\n", encoding="utf-8")
+        (sec_dir / "task3.tex").write_text(f"\\section{{Task 3: Optimization Model}}\n{filler_500}\n", encoding="utf-8")
+        (sec_dir / "app_code.tex").write_text("\\section{Listings}\n\\lstinputlisting{build_report.py}\n", encoding="utf-8")
+
+        for target_arg in (main_tex, pdir):
+            res_mf = run_py(AUDIT_SCRIPT, str(target_arg), "--metrics-dir", str(mdir))
+            self.assertEqual(res_mf.returncode, 0, f"Unexpected Stage 1 fail for {target_arg}:\n{res_mf.stdout}")
+            self.assertNotIn("BROKEN_REF", res_mf.stdout)
+            self.assertIn("THIN_MATH_DERIVATION", res_mf.stdout)
+            self.assertIn("APPENDIX_BOILERPLATE_CODE", res_mf.stdout)
+
+        # 7. session_catchup.py: Gate 1 readiness guard on --refresh-handoff, main.pdf priority, --compound + --gate
+        fresh_proj = Path(self._tmp.name) / "catchup_v24"
+        self.assertEqual(run_py(INIT_SCRIPT, str(fresh_proj)).returncode, 0)
+        self._write_confirmed_plan(fresh_proj / "00_plan.md")
+        # Sec. 0 is confirmed and spine placeholders cleared, BUT 01_log.md is still empty -> must stay on MM Step 1!
+        p_txt = (fresh_proj / "00_plan.md").read_text(encoding="utf-8")
+        s2, s3 = p_txt.index("## 2."), p_txt.index("## 3.")
+        (fresh_proj / "00_plan.md").write_text(
+            p_txt[:s2] + "## 2. Math Spine\n- **Q1**: Exact convex program.\n\n" + p_txt[s3:],
+            encoding="utf-8",
+        )
+        self.assertEqual(run_py(CATCHUP_SCRIPT, str(fresh_proj), "--refresh-handoff").returncode, 0)
+        self.assertIn("MM Step 1", (fresh_proj / "handoff.md").read_text(encoding="utf-8"))
+
+        # --compound combined with --gate 1 must NOT silently exit 0 when Gate 1 fails
+        res_comp_gate = run_py(CATCHUP_SCRIPT, str(fresh_proj), "--compound", "--gate", "1")
+        self.assertEqual(res_comp_gate.returncode, 2)
+        self.assertIn("GATE 1 FAIL", res_comp_gate.stdout)
+
+        # Primary PDF ranking: main.pdf preferred over auxiliary cover.pdf
+        doc_aux = fitz.open()
+        doc_aux.new_page().insert_text((72, 100), "Cover")
+        doc_aux.save(str(fresh_proj / "04_paper" / "cover.pdf"))
+        doc_aux.save(str(fresh_proj / "04_paper" / "main.pdf"))
+        doc_aux.close()
+        res_rank = run_py(CATCHUP_SCRIPT, str(fresh_proj), "--json")
+        self.assertEqual(json.loads(res_rank.stdout)["artifacts"]["pdf_files"][0], "04_paper/main.pdf")
 
 
 if __name__ == "__main__":

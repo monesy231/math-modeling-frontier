@@ -2,7 +2,7 @@
 
 # `math-modeling-frontier`
 
-**面向新一代旗舰模型的极简双层数模竞赛工程 Skill（v2.3）**
+**面向新一代旗舰模型的极简双层数模竞赛工程 Skill（v2.4）**
 *Rule #0 First · Substantive Math & Narrative · O(1) Relay & Catchup · Wave Parallelism · Evidence-Before-Claim · Zero-Transcription LaTeX*
 
 [![CI](https://github.com/monesy231/math-modeling-frontier/actions/workflows/ci.yml/badge.svg)](https://github.com/monesy231/math-modeling-frontier/actions/workflows/ci.yml)
@@ -25,7 +25,7 @@
 3. **重工程轻正文 / 180 页代码倾倒**：把全套画图/排版/打包脚本一股脑倾倒入 PDF 附录，却忽视题面本身的核心提问与正规竞赛排版规范；
 4. **长程漂移与“手抄幻觉”**：切模型忘上下文、半夜改代码重跑后论文里残留旧数字、默认 Matplotlib 廉价丑图、匿名/查重低级失误。
 
-**`math-modeling-frontier` v2.3 的核心哲学：**
+**`math-modeling-frontier` v2.4 的核心哲学：**
 > **以“题目要求、官方规则与问题回答”为最大优先（Rule #0），将 99% 建模创造力还给旗舰模型；融合 GitHub 高星 Agent 工作流工程范式（`superpowers`、`planning-with-files`、`get-shit-done`、`compound-engineering`、`gstack`、`agentskills.io`），把防卡死、零 Token 断点恢复、Wave 并行、反借口铁律、洁净支撑包打包审计与“摘要叙事张力 + 数学推导厚度 + 参数文献依据 + 精简附录”全部压进 56 行极简协议与 6 个有完整 E2E 测试与 CI 保障的 Python 脚本。**
 
 ---
@@ -46,7 +46,7 @@
 
 ---
 
-## 二、 八大核心亮点（v2.3 实质学术力 × 高星工作流工程范式）
+## 二、 八大核心亮点（v2.4 实质学术力 × 高星工作流工程范式）
 
 ### 0. 最高优先级原则（Rule #0）与 `agentskills.io` CSO 触发规范
 - **`00_problem/` 绝对压倒一切通用默认**：无论是正文与附录的分开页限、纯黑白排版还是彩色要求、支撑包是否禁止附带原题原始数据，还是某道小问指定的指标口径，**均以 `00_problem/` 实时提取规则为最高准绳**。
@@ -68,7 +68,7 @@
 | **零 Token 恢复 & 倒推门禁** | [session_catchup.py](./.agents/skills/math-modeling-frontier/scripts/session_catchup.py) | 崩溃/压缩/交接前运行 | 0.2 秒扫磁盘与 `git status` 输出 O(1) 现状面板；`--gate 1..6` 按**目标倒推（Goal-Backward）**校验真实磁盘产物与新鲜度，未达标返回退出码 `2`。 |
 
 ### 3. 四大实质写作与推导硬校准（告别“高工程分、低学术观感”）
-经过 9 轮真题盲审打磨，v2.0 在 [writing.md](./.agents/skills/math-modeling-frontier/references/writing.md)、[audit.md](./.agents/skills/math-modeling-frontier/references/audit.md) 与 [audit_paper.py](./.agents/skills/math-modeling-frontier/scripts/audit_paper.py) 中同步落地四项实质标准（**Stage 2 自动信号 + 5 轴评分表**）：
+经过多轮真题盲审打磨，自 v2.0 起在 [writing.md](./.agents/skills/math-modeling-frontier/references/writing.md)、[audit.md](./.agents/skills/math-modeling-frontier/references/audit.md) 与 [audit_paper.py](./.agents/skills/math-modeling-frontier/scripts/audit_paper.py) 中同步落地四项实质标准（**Stage 2 自动信号 + 5 轴评分表**）：
 1. **摘要四拍叙事张力（`ABS-ARC` / `[ABSTRACT_AUDIT_CLUTTER]`）**：禁止把摘要写成审计报告流水账（堆砌 `LOO-expID 45`、`2×2` 析因、Holm 微观参数或 `"assumed function / candidate for field testing"`）；强制采用 **“核心冲突立意 → 统一机理主线+旗舰量化成果 → 紧凑稳健性包络 → 明确可落地决策”** 四拍结构。
 2. **正文数学推导厚度（`MATH-DEPTH` / `[THIN_MATH_DERIVATION]`）**：禁止“丢一个孤立公式+二十行 CV 刷分表”或零公式建模节；要求每道核心题遵循 **“第一性原理 → 分步推演至编号控制方程/似然/目标 → 解析性质/可识别性/闭式推论 → 求解收敛判据”** 四步弧线，`audit_paper.py` 自动盘点正文各节显示公式数量。
 3. **权重与物理参数 3 级文献溯源（`PARAM-GROUND` / `[UNGROUNDED_PARAM_WEIGHT]`）**：严禁无依据的魔数公式（如手拍指数或任意效用权重）；所有权重与物理参数必须明确标定为 **Tier 1 数据识别**（MLE/CV/CRITIC 附 SE/CI）、**Tier 2 物理定律/真实文献引用**（`\cite{...}` 记录于 `01_log.md`）或 **Tier 3 边界情景先验**（附带单纯形/敏感性扫面证明排序不变性）。
@@ -84,23 +84,23 @@
 - **默认正式竞赛纯黑学术排版（`DOCUMENT_PALETTE_MONOCHROME`）**：正文/Word/TeX 默认纯黑 `#000000` 字体与 Booktabs 三线表、纯白 `#FFFFFF` 底色，零装饰色块；交互式 HTML 看板或现代技术报告可选用 `DOCUMENT_PALETTE`（Charcoal-Ink + Oxford Slate-Navy）。
 - **图件代码防重叠与纯黑白灰度双切换（`plot_style.py`）**：坐标轴/刻度/面板字母统一纯黑 `#000000`，支持 `apply_academic_style(..., monochrome=True)` 一键切为纯黑白灰度+线型循环（适配强制黑白图赛规），内置 `plot_with_ci()`、`plot_delta_bars()`、`plot_tornado()`、`plot_diverging_heatmap()`、`plot_pipeline_diagram()`、`group_close_points()`，且 `check_figure_layout()` 自动检测 **图例越界裁剪与标注撞图例**。
 
-### 6. 实战淬炼的自动化红队、洁净支撑包 ZIP 与真 LaTeX 编译 CI（v2.3 实战增强）
-- **一键洁净支撑包打包与预检防漏（`package_support.py` + `--check-zip`）**：自动打包可运行源码、清洗数据、图表与交付表并生成逐字节可复现 ZIP 与无痕 `README_REPRO.md`；内置打包前本地路径/内部词/匿名词预检（`[PREFLIGHT FAIL]`）与 **CRLF/LF 双 SHA-256 哈希级原始数据自动剔除**，支持 `--max-mb` / `--max-zip-mb` 容量上限门禁。
-- **BibTeX 引用闭合、`\Val*` 宏接线与 PDF `??`/`[?]` 未解引用硬拦截**：源码级核查正文中所有 `\cite{...}` 是否在 `.bib` / `\bibitem` 中定义（同时智能剥离行内未转义 `%` 注释，保留 `\%` 与 `\url{...%20...}`），校验所有 `\Val*` 指标宏接线，并在终稿 PDF 页面直接硬拦截漏跑二次编译留下的 `Table ??` / `Fig. ??` / `[?]`（`[PDF_UNRESOLVED_REF_OR_CITE]`）。
-- **`--body-start-page` & `--max-appendix-pages` + 附录代码段豁免**：按正式竞赛规范精准区分封面/目录/正文/附录页码；自动识别附录源码清单页并仅豁免源码页面的 `[PDF_UNRENDERED_LATEX]` 检查（正文与散文公式保持 100% 零漏网扫描，且全本缺字 `\ufffd` 照查不误）。
-- **全平台 UTF-8-BOM 免疫 + AST 级核验器审计 + 目标倒推门禁**：全套 6 个脚本对 Windows 记事本/PowerShell `utf-8-sig` BOM 零报错兼容（同时保留交付 CSV 的 `--strict-csv` BOM 拦截）；用 Python `ast` 核查 `verify.py` 跨行 `zip(..., strict=True)`；`session_catchup.py --gate 1..6` / `--refresh-handoff` / `--compound` 提供跨目录路径解析、损坏接力包自愈与赛后复利总结。
-- **全链路 CI（Ubuntu 真编 `pdflatex` + Windows 矩阵）**：[tests/test_e2e_pipeline.py](./tests/test_e2e_pipeline.py) 覆盖 17 组端到端正反用例（含 CSO 契约、支撑包预检、行内 `%` 注释、PDF `??`/`[?]`、BOM 兼容与 6 级倒推门禁自检）。
+### 6. 实战淬炼的自动化红队、洁净支撑包 ZIP 与真 LaTeX 编译 CI（v2.4 实战增强）
+- **一键洁净支撑包打包与预检防漏（`package_support.py` + `--check-zip`）**：自动打包可运行源码、清洗数据、图表与交付表并生成逐字节可复现 ZIP 与无痕 `README_REPRO.md`；采用临时文件原子落盘防止超限残包，内置与终审一致的打包前预检（`[PREFLIGHT FAIL]`）及 **CRLF/LF 双 SHA-256 哈希级原始数据自动剔除**，支持 `--max-mb` / `--max-zip-mb` 容量上限门禁。
+- **BibTeX 引用闭合、多文件 `\input` 展开、`\Val*` 宏接线与 PDF `??`/`[?]` 未解引用硬拦截**：自动展开多文件 LaTeX（`\input{sections/...}`）进行跨文件引用、推导厚度与附录审计；核查所有 `\cite{...}` 是否在 `.bib` / `\bibitem` 中定义（智能剥离行内未转义 `%` 注释，保留 `\%` 与 `\url{...%20...}`），校验所有 `\Val*` 指标宏接线与 JSON/CSV 全链路 `NaN/Inf` 拦截，并在终稿 PDF 页面硬拦截 `Table ??` / `Fig. ??` / `[?]`（`[PDF_UNRESOLVED_REF_OR_CITE]`）。
+- **`--body-start-page` & `--max-appendix-pages` + 分节精准附录代码豁免**：按正式竞赛规范精准区分封面/目录/正文/附录页码（兼容单行带标题附录头）；自动识别附录源码清单节并在进入后续非代码附录节时自动恢复公式与未解引用扫描。
+- **全平台 UTF-8-BOM 免疫 + AST 级核验器审计 + 目标倒推门禁**：全套 6 个脚本对 Windows 记事本/PowerShell `utf-8-sig` BOM 100% 零报错兼容（同时保留交付 CSV 的 `--strict-csv` BOM 拦截）；用 Python `ast` 核查 `verify.py` 跨行 `zip(..., strict=True)`；`session_catchup.py --gate 1..6` / `--refresh-handoff` / `--compound` 提供跨目录路径解析、损坏接力包自愈与赛后复利总结。
+- **全链路 CI（Ubuntu 真编 `pdflatex` + Windows 矩阵）**：[tests/test_e2e_pipeline.py](./tests/test_e2e_pipeline.py) 覆盖 18 组端到端正反用例（含 CSO 契约、支撑包原子打包与自锁回归、多文件 LaTeX、全原语纯黑白出图、PDF 分节附录、BOM 免疫与 6 级倒推门禁自检）。
 
 ---
 
 ## 三、 横向对比
 
-| 维度 | 直接裸跑顶级模型 | 传统重型数模 Skill | `math-modeling-frontier` v2.3 |
+| 维度 | 直接裸跑顶级模型 | 传统重型数模 Skill | `math-modeling-frontier` v2.4 |
 | :--- | :--- | :--- | :--- |
 | **规则优先级与建模自由度** | 0 约束，易漏答核心小问 | 数千行 SOP + 套路表，锁死上限 | **Rule #0 赛题/规则压倒一切 + 56 行极简协议 + CSO 触发**，旗舰思考期零参考负载 |
 | **实质学术深度与叙事张力** | 易写流水账或魔数拍脑袋 | 堆砌套话，缺严格证明 | **4 拍摘要 + 4 步推导弧线 + 3 级参数文献溯源 + 精简策划型附录** |
 | **切模型记忆与防卡死机制** | 上下文腐烂、死磕单题 | 粘贴大段日志爆窗口 | **O(1) `handoff.md` 自愈 + `session_catchup.py` 零 Token 恢复/倒推门禁 + Wave 并行 + 3-Strike 阶梯** |
-| **数据一致性与红队终审** | 手抄旧数、支撑包误塞原题与内部日志 | 无测试无 CI，正则易误报 | **零手抄宏/BibTeX 接线校验 + SHA-256 洁净支撑包 ZIP + 三透镜红队 + 16 组 CI E2E 测试** |
+| **数据一致性与红队终审** | 手抄旧数、支撑包误塞原题与内部日志 | 无测试无 CI，正则易误报 | **零手抄宏/BibTeX/多文件 TeX 校验 + SHA-256 洁净支撑包 ZIP + 三透镜红队 + 18 组 CI E2E 测试** |
 
 ---
 
@@ -109,7 +109,7 @@
 ```text
 .
 ├── .github/workflows/ci.yml                             # GitHub Actions 跨平台 CI（Ubuntu + Windows, Py3.11/3.12）
-├── tests/test_e2e_pipeline.py                           # 全链路自动化测试（17 组正反用例 + CSO/ZIP/BibTeX/BOM + 真 LaTeX 编译）
+├── tests/test_e2e_pipeline.py                           # 全链路自动化测试（18 组正反用例 + CSO/ZIP/多文件TeX/BOM + 真 LaTeX 编译）
 ├── assets/                                              # README 实拍效果图（均由内置 plot_style.py 生成）
 ├── .agents/skills/math-modeling-frontier/
 │   ├── SKILL.md                                         # [56行] 主控：CSO 触发、Rule #0、O(1) 接力、Wave 并行、3-Strike 与反借口铁律
@@ -123,7 +123,7 @@
 │       ├── plot_style.py                                # Nature/Science 绘图、彩色/纯黑白双模、图例防撞与散点聚类原语库
 │       ├── sync_metrics.py                              # JSON/CSV → LaTeX 数值宏与 Booktabs 三线表零手抄同步（全深度禁 NaN）
 │       ├── package_support.py                           # 逐字节可复现洁净支撑包 ZIP 生成（打包前预检 + 双哈希剔除原数据）
-│       └── audit_paper.py                               # v2.3 终审：分页限、BibTeX/宏接线、PDF ??/[?]、`--check-zip` 与 PDF 转 PNG
+│       └── audit_paper.py                               # v2.4 终审：多文件 TeX、分页限、BibTeX/宏接线、PDF ??/[?]、`--check-zip` 与 PDF 转 PNG
 ├── LICENSE
 └── README.md
 ```
@@ -134,12 +134,15 @@
 
 ### 安装到全局（Antigravity / Codex / Claude Code / Cursor）
 ```powershell
-# Windows PowerShell（Antigravity 全局 skills 目录）
-Copy-Item -Recurse -Force ".\.agents\skills\math-modeling-frontier" "$env:USERPROFILE\.gemini\config\skills\math-modeling-frontier"
+# Windows PowerShell（Antigravity 全局 skills 目录，支持首次安装与覆盖升级，防嵌套目录）
+$dst = "$env:USERPROFILE\.gemini\config\skills"
+New-Item -ItemType Directory -Force $dst | Out-Null
+if (Test-Path "$dst\math-modeling-frontier") { Remove-Item -Recurse -Force "$dst\math-modeling-frontier" }
+Copy-Item -Recurse -Force ".\.agents\skills\math-modeling-frontier" "$dst\math-modeling-frontier"
 ```
 ```bash
-# macOS / Linux（按需替换为 ~/.claude/skills/ 或 ~/.codex/skills/）
-cp -r .agents/skills/math-modeling-frontier ~/.gemini/config/skills/math-modeling-frontier
+# macOS / Linux（按需替换为 ~/.claude/skills 或 ~/.codex/skills，支持首次安装与覆盖升级）
+mkdir -p ~/.gemini/config/skills && rm -rf ~/.gemini/config/skills/math-modeling-frontier && cp -r .agents/skills/math-modeling-frontier ~/.gemini/config/skills/
 ```
 
 ### 运行全链路自测（确认本机可用）

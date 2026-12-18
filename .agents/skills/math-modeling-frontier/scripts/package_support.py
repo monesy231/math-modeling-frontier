@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Deterministic, blind-review-safe Support ZIP packager for `math-modeling-frontier` (v2.3).
+Deterministic, blind-review-safe Support ZIP packager for `math-modeling-frontier` (v2.4).
 
 Packages runnable code, cleaned data, verified metrics/figures, and deliverable CSV/HTMLs
 into a submission-ready Support ZIP while strictly excluding:
@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import zipfile
@@ -60,7 +61,6 @@ LATEX_TEMP_SUFFIXES: Set[str] = {
     ".log",
     ".out",
     ".synctex",
-    ".gz",
     ".toc",
     ".lof",
     ".lot",
@@ -293,7 +293,9 @@ def main() -> int:
         text_exts = {".py", ".m", ".r", ".jl", ".sh", ".md", ".txt", ".tex", ".json", ".csv", ".html", ".htm", ".yaml", ".yml", ".toml"}
         preflight_rxs = [
             ("PATH_LEAK", re.compile(r"(?:[A-Za-z]:\\Users\\|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|file:///)", re.IGNORECASE)),
-            ("INTERNAL_LEAK", re.compile(r"\b(?:handoff\.md|00_plan\.md|01_log\.md|SKILL\.md|session_catchup\.py|MM\s+(?:Step\s+[1-6]|Catchup|Compound))\b", re.IGNORECASE)),
+            ("INTERNAL_LEAK", re.compile(r"\b(?:Gate\s*(?:P1|P2|W-Draft|W-Audit)|SKILL\.md|handoff\.md|00_plan(?:\.md)?|01_log(?:\.md)?|01_findings(?:\.md)?|02_progress(?:\.md)?|_sync_manifest\.json|session_catchup\.py|W-Draft|W-Audit|3-Attempt|Anti-Defensive|MM\s+(?:Step\s+[1-6]|Catchup|Compound))\b", re.IGNORECASE)),
+            ("INTERNAL_LEAK", re.compile(r"(?<!airport )(?<!terminal )(?<!boarding )(?-i:\bGate\s+(?:M|R|W)\b)", re.IGNORECASE)),
+            ("INTERNAL_LEAK", re.compile(r"(?:(?-i:\bSubagents?\b)|(?:read-only|parallel|fresh-context)\s+subagents?\b|\b3-Attempt\s+Circuit[- ]Breaker\b|\bCircuit[- ]Breaker\s+(?:Archive|Escalation|Pivot)\b|L[123]\s*降级|\[F\]\s*/\s*\[W\]|\[[FW]\]\s*(?:Flagship|Workhorse|旗舰|主力))", re.IGNORECASE)),
         ]
         for term in [t.strip() for t in args.ban_terms.split(",") if t.strip()]:
             preflight_rxs.append(("ANONYMITY_BAN", re.compile(re.escape(term), re.IGNORECASE)))
@@ -315,34 +317,43 @@ def main() -> int:
 
     has_repro_md = any(arc.lower() == "readme_repro.md" for _, arc in entries)
     fixed_dt = (2026, 1, 1, 0, 0, 0)
+    tmp_out_path = out_path.with_name(f".{out_path.name}.tmp")
 
-    with zipfile.ZipFile(out_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for abs_p, arc in entries:
-            zinfo = zipfile.ZipInfo(filename=arc, date_time=fixed_dt)
-            zinfo.compress_type = zipfile.ZIP_DEFLATED
-            zinfo.external_attr = 0o644 << 16
-            zf.writestr(zinfo, abs_p.read_bytes())
+    try:
+        with zipfile.ZipFile(tmp_out_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for abs_p, arc in entries:
+                zinfo = zipfile.ZipInfo(filename=arc, date_time=fixed_dt)
+                zinfo.compress_type = zipfile.ZIP_DEFLATED
+                zinfo.external_attr = 0o644 << 16
+                zf.writestr(zinfo, abs_p.read_bytes())
 
-        if not has_repro_md:
-            manifest_md = _build_repro_manifest_md(entries)
-            zinfo = zipfile.ZipInfo(filename="README_REPRO.md", date_time=fixed_dt)
-            zinfo.compress_type = zipfile.ZIP_DEFLATED
-            zinfo.external_attr = 0o644 << 16
-            zf.writestr(zinfo, manifest_md.encode("utf-8"))
+            if not has_repro_md:
+                manifest_md = _build_repro_manifest_md(entries)
+                zinfo = zipfile.ZipInfo(filename="README_REPRO.md", date_time=fixed_dt)
+                zinfo.compress_type = zipfile.ZIP_DEFLATED
+                zinfo.external_attr = 0o644 << 16
+                zf.writestr(zinfo, manifest_md.encode("utf-8"))
 
-    size_bytes = out_path.stat().st_size
-    size_mb = size_bytes / (1024.0 * 1024.0)
+        size_bytes = tmp_out_path.stat().st_size
+        size_mb = size_bytes / (1024.0 * 1024.0)
+        if args.max_mb is not None and size_mb > args.max_mb:
+            tmp_out_path.unlink(missing_ok=True)
+            out_path.unlink(missing_ok=True)
+            print(
+                f"[ERROR] Support ZIP size {size_mb:.2f} MiB exceeds --max-mb limit of {args.max_mb:.2f} MiB!"
+            )
+            return 2
+
+        os.replace(tmp_out_path, out_path)
+    finally:
+        if tmp_out_path.exists():
+            tmp_out_path.unlink(missing_ok=True)
+
     total_files = len(entries) + (0 if has_repro_md else 1)
 
     for note in skipped:
         print(f"[SKIP] {note}")
     print(f"[ZIP]  {out_path} ({total_files} file(s), {size_mb:.2f} MiB)")
-
-    if args.max_mb is not None and size_mb > args.max_mb:
-        print(
-            f"[ERROR] Support ZIP size {size_mb:.2f} MiB exceeds --max-mb limit of {args.max_mb:.2f} MiB!"
-        )
-        return 2
 
     return 0
 

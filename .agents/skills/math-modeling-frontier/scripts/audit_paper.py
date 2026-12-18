@@ -6,7 +6,7 @@ Defensive / AI-Slop / Cheap-Table Signals), PDF Page Renderer & Full Math-Token
 Scanner, Body-vs-Appendix Page-Limit Gate, Field-by-Field 00_plan.md Live-Rule
 Gate, Cross-Artifact Freshness & Orphan-Table Guard, Deliverable CSV/HTML Payload
 Auditor, Support-ZIP Packager/Auditor, BibTeX & Macro-Wiring Verifier, and O(1)
-`handoff.md` Relay Validator (v2.3).
+`handoff.md` Relay Validator (v2.4).
 
 Exit code:
   0 = Stage 1 / Handoff / Plan checks PASS
@@ -21,6 +21,7 @@ import ast
 import csv
 import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -32,25 +33,31 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 # Stage 1 HARD FAIL: Internal workflow term leaks
-INTERNAL_LEAK_PATTERNS: List[Tuple[str, str]] = [
-    ("INTERNAL_LEAK", r"\bGate\s*(?:M|P1|P2|R|W)\b"),
+# Code & Support-ZIP workflow leak patterns (excludes legitimate runnable metric filenames like baseline.json)
+CODE_WORKFLOW_LEAK_PATTERNS: List[Tuple[str, str]] = [
+    ("INTERNAL_LEAK", r"\bGate\s*(?:P1|P2|W-Draft|W-Audit)\b"),
+    ("INTERNAL_LEAK", r"(?<!airport )(?<!terminal )(?<!boarding )(?-i:\bGate\s+(?:M|R|W)\b)"),
     ("INTERNAL_LEAK", r"\bSKILL\.md\b"),
     ("INTERNAL_LEAK", r"\bhandoff\.md\b"),
-    ("INTERNAL_LEAK", r"\b00_plan\.md\b"),
-    ("INTERNAL_LEAK", r"\b01_log\.md\b"),
-    ("INTERNAL_LEAK", r"\b01_findings\.md\b"),
-    ("INTERNAL_LEAK", r"\b02_progress\.md\b"),
-    ("INTERNAL_LEAK", r"\bmetrics\.json\b"),
-    ("INTERNAL_LEAK", r"\bbaseline\.json\b"),
-    ("INTERNAL_LEAK", r"\bSubagent\b"),
+    ("INTERNAL_LEAK", r"\b00_plan(?:\.md)?\b"),
+    ("INTERNAL_LEAK", r"\b01_log(?:\.md)?\b"),
+    ("INTERNAL_LEAK", r"\b01_findings(?:\.md)?\b"),
+    ("INTERNAL_LEAK", r"\b02_progress(?:\.md)?\b"),
+    ("INTERNAL_LEAK", r"\b_sync_manifest\.json\b"),
+    ("INTERNAL_LEAK", r"(?:(?-i:\bSubagents?\b)|(?:read-only|parallel|fresh-context)\s+subagents?\b)"),
     ("INTERNAL_LEAK", r"\bW-Draft\b"),
     ("INTERNAL_LEAK", r"\bW-Audit\b"),
     ("INTERNAL_LEAK", r"\b3-Attempt\b"),
-    ("INTERNAL_LEAK", r"\bCircuit\s+Breaker\b"),
+    ("INTERNAL_LEAK", r"(?:\b3-Attempt\s+Circuit[- ]Breaker\b|\bCircuit[- ]Breaker\s+(?:Archive|Escalation|Pivot)\b)"),
     ("INTERNAL_LEAK", r"\bAnti-Defensive\b"),
     ("INTERNAL_LEAK", r"\bsession_catchup\.py\b"),
     ("INTERNAL_LEAK", r"\bMM\s+(?:Step\s+[1-6]|Catchup|Compound)\b"),
     ("INTERNAL_LEAK", r"L[123]\s*降级"),
+    ("INTERNAL_LEAK", r"(?:\[F\]\s*/\s*\[W\]|\[[FW]\]\s*(?:Flagship|Workhorse|旗舰|主力))"),
+]
+INTERNAL_LEAK_PATTERNS: List[Tuple[str, str]] = CODE_WORKFLOW_LEAK_PATTERNS + [
+    ("INTERNAL_LEAK", r"\bmetrics\.json\b"),
+    ("INTERNAL_LEAK", r"\bbaseline\.json\b"),
 ]
 
 # Stage 1 HARD FAIL: Anonymity & local path leaks
@@ -155,6 +162,137 @@ RULE_SOURCE_RX = re.compile(
 )
 
 
+_TEX_INPUT_RX = re.compile(r"\\(?:input|include)\{([^}]+)\}")
+
+
+def _is_generated_tex_artifact(path: Path) -> bool:
+    return path.name == "generated_metrics.tex" or "generated_tables" in path.parts
+
+
+def _resolve_tex_include(parent_tex: Path, raw_ref: str) -> Optional[Path]:
+    ref_clean = raw_ref.strip()
+    if not ref_clean:
+        return None
+    cand = parent_tex.resolve().parent / ref_clean
+    if cand.is_file():
+        return cand.resolve()
+    if not cand.suffix:
+        cand_tex = parent_tex.resolve().parent / f"{ref_clean}.tex"
+        if cand_tex.is_file():
+            return cand_tex.resolve()
+    return None
+
+
+def _discover_tex_children(tex_path: Path, seen: Set[Path]) -> List[Path]:
+    discovered: List[Path] = []
+    text = tex_path.read_text(encoding="utf-8-sig", errors="replace")
+    in_code_env = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("%"):
+            continue
+        if CODE_ENV_START_RX.search(line):
+            in_code_env = True
+            continue
+        if in_code_env:
+            if CODE_ENV_END_RX.search(line):
+                in_code_env = False
+            continue
+        clean_ln = _strip_tex_comment(line)
+        if not clean_ln.strip():
+            continue
+        for m_inc in _TEX_INPUT_RX.finditer(clean_ln):
+            child = _resolve_tex_include(tex_path, m_inc.group(1))
+            if child is not None and child.suffix.lower() == ".tex" and not _is_generated_tex_artifact(child):
+                if child not in seen:
+                    seen.add(child)
+                    discovered.append(child)
+                    discovered.extend(_discover_tex_children(child, seen))
+    return discovered
+
+
+def _build_logical_document_streams(
+    files: List[Path],
+    include_generated_tex: bool = False,
+) -> List[Tuple[Path, bool, List[Tuple[str, int, str]]]]:
+    """
+    Assemble multi-file LaTeX manuscripts (`\\input{sections/...}`) into unified logical
+    line streams `(root_path, is_tex, [(source_filename, lineno, line_text), ...])` so
+    section state, word counts, equation thickness, and `\\appendix` context flow across
+    `\\input`/`\\include` boundaries while preserving exact file:line attribution.
+    """
+    eligible = [
+        p for p in files if include_generated_tex or not _is_generated_tex_artifact(p)
+    ]
+    tex_files = [p for p in eligible if p.suffix.lower() == ".tex" and not _is_generated_tex_artifact(p)]
+    root_tex_files: List[Path] = []
+    for tp in tex_files:
+        txt = tp.read_text(encoding="utf-8-sig", errors="replace")
+        if any(
+            (r"\documentclass" in _strip_tex_comment(ln) or r"\begin{document}" in _strip_tex_comment(ln))
+            for ln in txt.splitlines()
+            if not ln.lstrip().startswith("%")
+        ):
+            root_tex_files.append(tp)
+
+    expanded_children: Set[Path] = set()
+
+    def _expand_tex(tp: Path, active_stack: Set[Path]) -> List[Tuple[str, int, str]]:
+        stream: List[Tuple[str, int, str]] = []
+        txt = tp.read_text(encoding="utf-8-sig", errors="replace")
+        in_code = False
+        for lno, raw_ln in enumerate(txt.splitlines(), start=1):
+            if raw_ln.lstrip().startswith("%"):
+                stream.append((tp.name, lno, raw_ln))
+                continue
+            if CODE_ENV_START_RX.search(raw_ln):
+                in_code = True
+                stream.append((tp.name, lno, raw_ln))
+                continue
+            if in_code:
+                stream.append((tp.name, lno, raw_ln))
+                if CODE_ENV_END_RX.search(raw_ln):
+                    in_code = False
+                continue
+            clean_ln = _strip_tex_comment(raw_ln)
+            matches = list(_TEX_INPUT_RX.finditer(clean_ln))
+            if not matches:
+                stream.append((tp.name, lno, raw_ln))
+                continue
+            residual = _TEX_INPUT_RX.sub("", clean_ln).strip()
+            if residual:
+                stream.append((tp.name, lno, residual))
+            for m_inc in matches:
+                child = _resolve_tex_include(tp, m_inc.group(1))
+                if (
+                    child is not None
+                    and child.suffix.lower() == ".tex"
+                    and not _is_generated_tex_artifact(child)
+                    and child not in active_stack
+                ):
+                    expanded_children.add(child)
+                    stream.extend(_expand_tex(child, active_stack | {child}))
+                else:
+                    stream.append((tp.name, lno, raw_ln))
+        return stream
+
+    streams: List[Tuple[Path, bool, List[Tuple[str, int, str]]]] = []
+    emitted_roots: Set[Path] = set()
+    for rtp in root_tex_files:
+        r_res = rtp.resolve()
+        emitted_roots.add(r_res)
+        streams.append((rtp, True, _expand_tex(rtp, {r_res})))
+
+    for p in eligible:
+        p_res = p.resolve()
+        if p_res in emitted_roots or p_res in expanded_children:
+            continue
+        is_tex = p.suffix.lower() == ".tex"
+        raw_lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        streams.append((p, is_tex, [(p.name, idx, ln) for idx, ln in enumerate(raw_lines, start=1)]))
+
+    return streams
+
+
 def collect_manuscript_files(
     target: Path,
     project_root: Optional[Path] = None,
@@ -163,6 +301,9 @@ def collect_manuscript_files(
     files: List[Path] = []
     if target.is_file():
         files.append(target)
+        if target.suffix.lower() == ".tex":
+            seen_tex: Set[Path] = {target.resolve()}
+            files.extend(_discover_tex_children(target, seen_tex))
     elif target.is_dir():
         files.extend(
             sorted(
@@ -411,18 +552,15 @@ def scan_stage2_section_aware(
     hits: List[Tuple[str, int, str, str, str]] = []
     suppressed = 0
 
-    for path in files:
-        text = path.read_text(encoding="utf-8", errors="replace")
-        lines = text.splitlines()
-        is_tex = path.suffix.lower() == ".tex"
-        has_begin_doc = is_tex and any(r"\begin{document}" in ln for ln in lines)
+    for _doc_path, is_tex, stream in _build_logical_document_streams(files, include_generated_tex=True):
+        has_begin_doc = is_tex and any(r"\begin{document}" in ln for _, _, ln in stream)
 
         in_body = not has_begin_doc
         in_code_env = False
         in_md_fence = False
         in_limitation_section = False
 
-        for lineno, line in enumerate(lines, start=1):
+        for src_fname, lineno, line in stream:
             stripped = line.strip()
 
             if has_begin_doc and not in_body:
@@ -465,7 +603,7 @@ def scan_stage2_section_aware(
                     suppressed += 1
                     continue
                 snippet = stripped if len(stripped) <= 110 else stripped[:107] + "..."
-                hits.append((path.name, lineno, code, m.group(0), snippet))
+                hits.append((src_fname, lineno, code, m.group(0), snippet))
 
     return hits, suppressed
 
@@ -526,46 +664,48 @@ def check_stage2_substantive_quality(
         re.IGNORECASE,
     )
 
-    for path in files:
-        if (
-            path.name == "generated_metrics.tex"
-            or "generated_tables" in path.parts
-            or "作品说明单" in path.name
-            or "协作记录" in path.name
-        ):
-            continue
-
-        raw_text = path.read_text(encoding="utf-8", errors="replace")
-        lines = raw_text.splitlines()
-        is_tex = path.suffix.lower() == ".tex"
+    manuscript_only = [
+        p
+        for p in files
+        if not _is_generated_tex_artifact(p) and "作品说明单" not in p.name and "协作记录" not in p.name
+    ]
+    for path, is_tex, stream in _build_logical_document_streams(manuscript_only, include_generated_tex=False):
+        lines = [ln for _, _, ln in stream]
         has_begin_doc = is_tex and any(r"\begin{document}" in ln for ln in lines)
 
-        # 1. Extract Abstract text (TeX or Markdown)
-        abs_lines: List[Tuple[int, str]] = []
+        # 1. Extract Abstract text (TeX or Markdown) using stream index -> (fname, lineno, text)
+        abs_indices: Set[int] = set()
+        abs_entries: List[Tuple[str, int, str]] = []
         if is_tex:
             in_abs = False
-            for lineno, line in enumerate(lines, start=1):
+            for s_idx, (src_fn, lineno, line) in enumerate(stream):
                 if r"\begin{abstract}" in line:
                     in_abs = True
+                    abs_indices.add(s_idx)
                     continue
                 if r"\end{abstract}" in line:
+                    abs_indices.add(s_idx)
                     break
-                if in_abs and not line.lstrip().startswith("%"):
-                    abs_lines.append((lineno, line))
+                if in_abs:
+                    abs_indices.add(s_idx)
+                    if not line.lstrip().startswith("%"):
+                        abs_entries.append((src_fn, lineno, line))
         else:
             in_abs = False
-            for lineno, line in enumerate(lines, start=1):
+            for s_idx, (src_fn, lineno, line) in enumerate(stream):
                 if re.match(r"^\s{0,3}#{1,2}\s+(?:Abstract|Summary|摘要)\b", line, re.IGNORECASE):
                     in_abs = True
+                    abs_indices.add(s_idx)
                     continue
                 if in_abs and re.match(r"^\s{0,3}#{1,2}\s+", line):
                     break
                 if in_abs:
-                    abs_lines.append((lineno, line))
+                    abs_indices.add(s_idx)
+                    abs_entries.append((src_fn, lineno, line))
 
-        if abs_lines:
-            abs_text = "\n".join(ln for _, ln in abs_lines)
-            abs_start = abs_lines[0][0]
+        if abs_entries:
+            abs_text = "\n".join(ln for _, _, ln in abs_entries)
+            abs_fname, abs_start, _ = abs_entries[0]
             clutter_matches = abstract_clutter_rx.findall(abs_text)
             en_words_abs = len(re.findall(r"\b[A-Za-z]{2,}\b", abs_text))
             cjk_chars_abs = len(re.findall(r"[\u4e00-\u9fff]", abs_text))
@@ -574,7 +714,7 @@ def check_stage2_substantive_quality(
                 uniq = ", ".join(dict.fromkeys(m.strip() for m in clutter_matches[:5]))
                 signals.append(
                     (
-                        path.name,
+                        abs_fname,
                         abs_start,
                         "ABSTRACT_AUDIT_CLUTTER",
                         f"{len(clutter_matches)} audit-log clutter cues ({uniq})",
@@ -584,7 +724,7 @@ def check_stage2_substantive_quality(
             if (en_words_abs >= 80 or cjk_chars_abs >= 150) and num_tokens_abs < 2:
                 signals.append(
                     (
-                        path.name,
+                        abs_fname,
                         abs_start,
                         "ABSTRACT_NO_QUANT",
                         f"only {num_tokens_abs} numeric token(s) in {en_words_abs}w/{cjk_chars_abs}c abstract",
@@ -599,16 +739,16 @@ def check_stage2_substantive_quality(
         in_appendix = False
         in_limitation = False
         in_display = False
-        disp_lines: List[Tuple[int, str]] = []
+        disp_entries: List[Tuple[int, str, int, str]] = []
         body_word_count = 0
         body_cjk_count = 0
         total_body_eqs = 0
         current_sec: Optional[str] = None
-        sec_eqs: List[Tuple[str, int, int]] = []
+        sec_eqs: List[Tuple[str, str, int]] = []
         sec_eq_map: Dict[str, int] = {}
         seen_boilerplate: Set[str] = set()
 
-        for lineno, line in enumerate(lines, start=1):
+        for s_idx, (src_fn, lineno, line) in enumerate(stream):
             stripped = line.strip()
             if has_begin_doc and not in_body:
                 if r"\begin{document}" in line:
@@ -642,7 +782,7 @@ def check_stage2_substantive_quality(
                         seen_boilerplate.add(fname.lower())
                         signals.append(
                             (
-                                path.name,
+                                src_fn,
                                 lineno,
                                 "APPENDIX_BOILERPLATE_CODE",
                                 fname,
@@ -652,19 +792,19 @@ def check_stage2_substantive_quality(
                 continue
 
             # Skip abstract lines for body derivation thickness
-            if abs_lines and abs_lines[0][0] <= lineno <= abs_lines[-1][0]:
+            if s_idx in abs_indices:
                 continue
 
             sec_m = TEX_SECTION_RX.search(line) if is_tex else MD_SECTION_RX.match(line)
             if sec_m:
                 title = sec_m.group(1).strip()
-                is_top = (not is_tex and line.lstrip().startswith("# ") or line.lstrip().startswith("## ")) or (
+                is_top = (not is_tex and (line.lstrip().startswith("# ") or line.lstrip().startswith("## "))) or (
                     is_tex and r"\section" in line
                 )
                 if is_top:
                     current_sec = title
                     sec_eq_map.setdefault(title, 0)
-                    sec_eqs.append((title, lineno, 0))
+                    sec_eqs.append((title, src_fn, lineno))
                 in_limitation = bool(LIMITATION_SECTION_RX.search(title))
 
             body_word_count += len(re.findall(r"\b[A-Za-z]{2,}\b", stripped))
@@ -675,43 +815,37 @@ def check_stage2_substantive_quality(
                 total_body_eqs += 1
                 if current_sec:
                     sec_eq_map[current_sec] = sec_eq_map.get(current_sec, 0) + 1
-                # Single-line \[ ... \] or $$ ... $$
                 if (r"\[" in line and r"\]" in line) or (line.count("$$") >= 2) or (r"\end{" in line):
-                    disp_lines = [(lineno, line)]
-                    in_display = False
-                    # Check magic constants right here
                     dec_consts = [c for c in re.findall(r"\b\d+\.\d+\b", line) if c not in trivial_decimals]
                     if len(dec_consts) >= 3 and not in_limitation:
-                        ctx = "\n".join(lines[max(0, lineno - 6): min(len(lines), lineno + 5)])
+                        ctx = "\n".join(lines[max(0, s_idx - 5): min(len(lines), s_idx + 6)])
                         if not cite_or_calib_rx.search(ctx):
                             signals.append(
                                 (
-                                    path.name,
+                                    src_fn,
                                     lineno,
                                     "UNGROUNDED_PARAM_WEIGHT",
                                     f"{len(dec_consts)} uncalibrated constants ({', '.join(dec_consts[:4])})",
                                     "Display equation has >=3 magic decimal constants without nearby literature \\cite{...} or calibration note",
                                 )
                             )
-                    disp_lines = []
                 else:
                     in_display = True
-                    disp_lines = [(lineno, line)]
+                    disp_entries = [(s_idx, src_fn, lineno, line)]
                 continue
 
             if in_display:
-                disp_lines.append((lineno, line))
+                disp_entries.append((s_idx, src_fn, lineno, line))
                 if disp_end_rx.search(line):
-                    eq_start = disp_lines[0][0]
-                    eq_end = lineno
-                    eq_body = "\n".join(ln for _, ln in disp_lines)
+                    eq_s_idx, eq_fn, eq_start, _ = disp_entries[0]
+                    eq_body = "\n".join(ln for _, _, _, ln in disp_entries)
                     dec_consts = [c for c in re.findall(r"\b\d+\.\d+\b", eq_body) if c not in trivial_decimals]
                     if len(dec_consts) >= 3 and not in_limitation:
-                        ctx = "\n".join(lines[max(0, eq_start - 6): min(len(lines), eq_end + 5)])
+                        ctx = "\n".join(lines[max(0, eq_s_idx - 5): min(len(lines), s_idx + 6)])
                         if not cite_or_calib_rx.search(ctx):
                             signals.append(
                                 (
-                                    path.name,
+                                    eq_fn,
                                     eq_start,
                                     "UNGROUNDED_PARAM_WEIGHT",
                                     f"{len(dec_consts)} uncalibrated constants ({', '.join(dec_consts[:4])})",
@@ -719,7 +853,7 @@ def check_stage2_substantive_quality(
                                 )
                             )
                     in_display = False
-                    disp_lines = []
+                    disp_entries = []
                 continue
 
             if not in_limitation:
@@ -728,7 +862,7 @@ def check_stage2_substantive_quality(
                     snippet = stripped if len(stripped) <= 110 else stripped[:107] + "..."
                     signals.append(
                         (
-                            path.name,
+                            src_fn,
                             lineno,
                             "UNGROUNDED_PARAM_WEIGHT",
                             m_ug.group(0),
@@ -738,8 +872,8 @@ def check_stage2_substantive_quality(
 
         if body_word_count >= 1200 or body_cjk_count >= 2500:
             core_zero_secs = [
-                (title, sln)
-                for title, sln, _ in sec_eqs
+                (title, sfn, sln)
+                for title, sfn, sln in sec_eqs
                 if core_modeling_sec_rx.search(title)
                 and not non_modeling_sec_rx.search(title)
                 and sec_eq_map.get(title, 0) == 0
@@ -750,11 +884,13 @@ def check_stage2_substantive_quality(
                 + (f" [{sec_summary}]" if sec_summary else "")
             )
             if total_body_eqs < 6 or len(core_zero_secs) >= 2:
-                zero_names = ", ".join(t for t, _ in core_zero_secs[:3]) or "body"
+                zero_names = ", ".join(t for t, _, _ in core_zero_secs[:3]) or "body"
+                rep_fn = core_zero_secs[0][1] if core_zero_secs else path.name
+                rep_ln = core_zero_secs[0][2] if core_zero_secs else 1
                 signals.append(
                     (
-                        path.name,
-                        core_zero_secs[0][1] if core_zero_secs else 1,
+                        rep_fn,
+                        rep_ln,
                         "THIN_MATH_DERIVATION",
                         f"{total_body_eqs} display eq(s); 0-eq modeling section(s): {zero_names}",
                         "Strengthen first-principles derivations, numbered governing equations/objectives, and analytical properties in core modeling sections",
@@ -843,7 +979,7 @@ def extract_plan_max_pages(plan_path: Optional[Path]) -> Optional[Tuple[int, str
     """
     if not plan_path or not plan_path.is_file():
         return None
-    text = plan_path.read_text(encoding="utf-8", errors="replace")
+    text = plan_path.read_text(encoding="utf-8-sig", errors="replace")
     sec0_lines: List[str] = []
     in_sec0 = False
     for line in text.splitlines():
@@ -1180,7 +1316,7 @@ def check_latex_log(log_path: Optional[Path]) -> Tuple[List[str], List[str]]:
 
     hard_fails: List[str] = []
     warnings: List[str] = []
-    text = log_path.read_text(encoding="utf-8", errors="replace")
+    text = log_path.read_text(encoding="utf-8-sig", errors="replace")
 
     for lineno, line in enumerate(text.splitlines(), start=1):
         s = line.strip()
@@ -1307,11 +1443,21 @@ def check_pdf_metadata(
     )
     contents_heading_rx = re.compile(r"(?:table of )?contents|目录", re.IGNORECASE)
     appendix_heading_rx = re.compile(
-        r"(?im)^[ \t]*(?:(?:\d+\s+)?Appendix(?:[ \t]+[A-Z])?|附录(?:[ \t]*[A-Z0-9一二三四五])?)[ \t]*$"
+        r"(?m)^[ \t]*(?:"
+        r"(?:\d+(?:\.\d+)?[ \t]+)?[Aa]ppendix(?:[ \t]+[A-Z0-9]+)?(?:[ \t]*$"
+        r"|[ \t]*[:：.\-—–][ \t]*[^\n.。]{1,75}$"
+        r"|[ \t]+(?!(?:shows?|presents?|provides?|gives?|lists?|contains?|details?|describes?|is|are|was|were|in|of|for|and|or)\b)[A-Z][^\n.。]{1,70}$)"
+        r"|(?:\d+(?:\.\d+)?[ \t]+)?附录[ \t]*[A-Z0-9一二三四五六七八九十]*(?:[ \t]*$|(?![中里内])[ \t:：.\-—–][^\n。，；]{1,50}$)"
+        r"|A(?:\.1)?[ \t]+(?:Source[ \t]+Code|Code[ \t]+Listings?|Reproducibility[ \t]+Manifest|Extended[ \t]+Proofs?|Mathematical[ \t]+Proofs?|源程序|代码清单)[^\n.。]{0,55}$"
+        r")"
     )
     code_appendix_heading_rx = re.compile(
-        r"(?im)^[ \t]*(?:A\.\d+[ \t]+|Appendix[ \t]+(?:[A-Z0-9]+[ \t]*[:.\-]?[ \t]+)?|附录[ \t]*[A-Z0-9一二三四五]?[ \t]*[:.\-]?[ \t]*)"
-        r"(?:(?:Complete[ \t]+)?(?:[A-Za-z]+[ \t]+)?(?:Source|Code)[ \t]+Listings?|源程序|代码清单)[ \t]*$"
+        r"(?im)^[ \t]*(?:[A-Z]\.\d+[ \t]+|Appendix[ \t]+(?:[A-Z0-9]+[ \t]*[:：.\-—–]?[ \t]+)?|附录[ \t]*[A-Z0-9一二三四五六七八九十]?[ \t]*[:：.\-—–]?[ \t]*)"
+        r"(?:(?:Complete[ \t]+|Core[ \t]+)?(?:[A-Za-z]+[ \t]+)?(?:Source|Code)[ \t]+Listings?|源程序(?:清单)?|代码清单)[ \t]*$"
+    )
+    any_appendix_sec_rx = re.compile(
+        r"(?m)^[ \t]*(?:Appendix[ \t]+[A-Z0-9]+|[A-Z]\.\d+[ \t]+[A-Z\u4e00-\u9fff]|附录[ \t]*[A-Z0-9一二三四五六七八九十]+)"
+        r"(?:[ \t]*$|[ \t:：.\-—–][^\n.。]{1,75}$)"
     )
     code_listing_start_rx = re.compile(
         r"(?im)^[ \t]*(?:(?:[\w.-]+[/\\])*[\w.-]+\.(?:py|r|m|jl|cpp|c|h|java|rs|js|ts)[ \t]*$|#!/)"
@@ -1348,18 +1494,27 @@ def check_pdf_metadata(
                             f"Non-modeling plumbing script '{fname}' dumped into PDF appendix; keep in Support ZIP only",
                         )
                     )
-        if in_code_appendix and not is_contents:
-            code_appendix_exempt_pages += 1
-            continue
         scan_text = ptext
-        if not is_contents:
-            heading = code_appendix_heading_rx.search(ptext) if not seen_code_heading else None
+        if in_code_appendix and not is_contents:
+            reset_offset: Optional[int] = None
+            for m_sec in any_appendix_sec_rx.finditer(ptext):
+                if not code_appendix_heading_rx.match(m_sec.group(0)):
+                    reset_offset = m_sec.start()
+                    break
+            if reset_offset is None:
+                code_appendix_exempt_pages += 1
+                continue
+            in_code_appendix = False
+            seen_code_heading = False
+            scan_text = ptext[reset_offset:]
+        if not is_contents and not in_code_appendix:
+            heading = code_appendix_heading_rx.search(scan_text) if not seen_code_heading else None
             if heading is not None:
                 seen_code_heading = True
             if seen_code_heading:
-                listing = code_listing_start_rx.search(ptext, heading.end() if heading else 0)
+                listing = code_listing_start_rx.search(scan_text, heading.end() if heading else 0)
                 if listing is not None:
-                    scan_text = ptext[:listing.start()]
+                    scan_text = scan_text[:listing.start()]
                     in_code_appendix = True
                     code_appendix_exempt_pages += 1
         m_latex = unrendered_latex_rx.search(scan_text)
@@ -1564,7 +1719,7 @@ def check_src_paths(
                     src_files_map.setdefault(p.resolve(), p)
     src_files = sorted(src_files_map.values(), key=lambda p: p.as_posix())
 
-    pats = list(PATH_LEAK_PATTERNS)
+    pats = list(PATH_LEAK_PATTERNS) + list(CODE_WORKFLOW_LEAK_PATTERNS)
     for term in ban_terms:
         pats.append(("SRC_BAN", re.escape(term)))
     hits = scan_patterns(src_files, pats)
@@ -1588,7 +1743,7 @@ def check_src_paths(
     )
 
     for path in src_files:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
         is_verifier = bool(verifier_name_rx.search(path.stem))
         if path.suffix.lower() == ".py" and os_font_rx.search(text) and not font_fallback_rx.search(text):
             warns.append(
@@ -1671,6 +1826,41 @@ def check_metrics_and_table_provenance(
     live_csv_stems = {p.stem for p in live_csvs}
     live_json_names = {p.name for p in live_jsons}
 
+    bad_metric_cell_rx = re.compile(
+        r"^(?:[+-]?nan|[+-]?inf|[+-]?infinity|null|none|#n/a|#div/0!|#value!|#ref!|#name\?)$",
+        re.IGNORECASE,
+    )
+
+    def _has_nonfinite_json(val: object) -> bool:
+        if isinstance(val, dict):
+            return any(_has_nonfinite_json(v) for v in val.values())
+        if isinstance(val, list):
+            return any(_has_nonfinite_json(x) for x in val)
+        if isinstance(val, float):
+            return math.isnan(val) or math.isinf(val)
+        return False
+
+    for jf in sorted(live_jsons):
+        try:
+            jdata = json.loads(jf.read_text(encoding="utf-8-sig"))
+            if _has_nonfinite_json(jdata):
+                fails.append(f"[METRIC_NAN_OR_INF] Metric JSON '{jf.name}' contains non-finite NaN/Inf values")
+        except Exception as exc:
+            fails.append(f"[METRIC_JSON_CORRUPT] Metric JSON '{jf.name}' failed to parse: {exc}")
+
+    for cf in sorted(live_csvs):
+        try:
+            c_rows = list(csv.reader(cf.read_text(encoding="utf-8-sig", errors="replace").splitlines()))
+            for r_lineno, row in enumerate(c_rows, start=1):
+                bad_tok = next((cell.strip() for cell in row if bad_metric_cell_rx.match(cell.strip())), None)
+                if bad_tok is not None:
+                    fails.append(
+                        f"[METRIC_NAN_OR_INF] Metric CSV '{cf.name}:{r_lineno}' contains invalid token '{bad_tok}'"
+                    )
+                    break
+        except Exception as exc:
+            fails.append(f"[METRIC_CSV_CORRUPT] Metric CSV '{cf.name}' failed to parse: {exc}")
+
     newest_metric: Optional[Path] = max(live_all, key=lambda p: p.stat().st_mtime) if live_all else None
 
     if newest_metric is not None:
@@ -1712,7 +1902,7 @@ def check_metrics_and_table_provenance(
     gen_metrics = paper_dir / "generated_metrics.tex"
     defined_val_macros: Set[str] = set()
     if gen_metrics.is_file():
-        gen_txt = gen_metrics.read_text(encoding="utf-8", errors="replace")
+        gen_txt = gen_metrics.read_text(encoding="utf-8-sig", errors="replace")
         defined_val_macros.update(re.findall(r"\\newcommand\{\\(Val[A-Z][A-Za-z]*)\}", gen_txt))
         if live_jsons:
             newest_json = max(live_jsons, key=lambda p: p.stat().st_mtime)
@@ -1864,7 +2054,7 @@ def summarize_metrics(metrics_dir: Optional[Path]) -> List[str]:
             except Exception as exc:
                 lines.append(f"  - {p.name}: [JSON PARSE ERROR: {exc}]")
         else:
-            row_count = max(0, len(p.read_text(encoding="utf-8", errors="replace").splitlines()) - 1)
+            row_count = max(0, len(p.read_text(encoding="utf-8-sig", errors="replace").splitlines()) - 1)
             lines.append(f"  - {p.name}: CSV ({row_count} data rows)")
     return lines
 
@@ -2087,7 +2277,7 @@ def check_deliverable_html(
         raise ValueError(f"Non-standard JSON constant '{token}' (breaks browser JSON.parse)")
 
     for html_path in html_files:
-        text = html_path.read_text(encoding="utf-8", errors="replace")
+        text = html_path.read_text(encoding="utf-8-sig", errors="replace")
         lower = text.lower()
         if not text.strip() or ("<html" not in lower and "<body" not in lower and "<script" not in lower):
             hard_fails.append(f"[HTML_EMPTY] {html_path.name} is empty or missing basic HTML markup")
@@ -2245,7 +2435,7 @@ def check_support_zips(
     banned_dirs = {".git", ".agents", ".claude", ".cursor", "__pycache__", "_audit_pages", "_pdf_previews", "_page_previews"}
     text_exts = {".py", ".m", ".r", ".jl", ".sh", ".md", ".txt", ".tex", ".json", ".csv", ".html", ".htm", ".yaml", ".yml", ".toml"}
 
-    leak_pats = [("ZIP_CONTENT_LEAK", pat) for _, pat in INTERNAL_LEAK_PATTERNS] + [
+    leak_pats = [("ZIP_CONTENT_LEAK", pat) for _, pat in CODE_WORKFLOW_LEAK_PATTERNS] + [
         ("ZIP_PATH_LEAK", pat) for _, pat in PATH_LEAK_PATTERNS
     ]
     for term in ban_terms:
@@ -2300,7 +2490,7 @@ def check_support_zips(
 
                     ext = Path(base_low).suffix
                     if ext in text_exts and len(raw_data) <= 2 * 1024 * 1024:
-                        txt = raw_data.decode("utf-8", errors="replace")
+                        txt = raw_data.decode("utf-8-sig", errors="replace")
                         for lineno, line in enumerate(txt.splitlines(), start=1):
                             for code, rx in compiled_leaks:
                                 m = rx.search(line)
@@ -2418,7 +2608,7 @@ def main() -> int:
     ban_terms = [t.strip() for t in args.ban_terms.split(",") if t.strip()]
     total_hard_fails = 0
     print("=" * 72)
-    print("MATH MODELING FRONTIER AUDIT & RELAY VALIDATOR (v2.3)")
+    print("MATH MODELING FRONTIER AUDIT & RELAY VALIDATOR (v2.4)")
     print("=" * 72)
 
     # ---- OPTIONAL: O(1) HANDOFF RELAY CHECK ----
@@ -2577,13 +2767,13 @@ def main() -> int:
         log_fails, log_warns = check_latex_log(log_path)
 
         claim_sources: List[Tuple[str, str]] = [
-            (p.name, p.read_text(encoding="utf-8", errors="replace"))
+            (p.name, p.read_text(encoding="utf-8-sig", errors="replace"))
             for p in files
             if "协作记录" not in p.name
         ]
         for aux_p in (Path(args.plan) if args.plan else None, Path(args.check_handoff) if args.check_handoff else None):
             if aux_p and aux_p.is_file():
-                claim_sources.append((aux_p.name, aux_p.read_text(encoding="utf-8", errors="replace")))
+                claim_sources.append((aux_p.name, aux_p.read_text(encoding="utf-8-sig", errors="replace")))
 
         max_pages: Optional[int] = args.max_pages
         max_pages_source: Optional[str] = "--max-pages" if max_pages is not None else None

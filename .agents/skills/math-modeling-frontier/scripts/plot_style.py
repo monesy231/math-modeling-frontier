@@ -97,6 +97,19 @@ DOCUMENT_PALETTE_MONOCHROME = {
 }
 
 
+_MONOCHROME_MODE: bool = False
+
+
+def is_monochrome() -> bool:
+    """Return True when strict black-and-white figure styling is active."""
+    return _MONOCHROME_MODE
+
+
+def get_active_colors() -> List[str]:
+    """Return active figure palette respecting `apply_academic_style(..., monochrome=...)`."""
+    return JOURNAL_COLORS_MONOCHROME if _MONOCHROME_MODE else JOURNAL_COLORS
+
+
 def _pick_available_font(candidates: Sequence[str]) -> Optional[str]:
     available = {f.name for f in font_manager.fontManager.ttflist}
     for name in candidates:
@@ -114,6 +127,8 @@ def apply_academic_style(lang: str = "en", scale: float = 1.0, monochrome: bool 
         monochrome: If True, switch figure series cycle to pure grayscale + distinct linestyles
             for contests strictly mandating black-and-white figures in `00_problem/`.
     """
+    global _MONOCHROME_MODE
+    _MONOCHROME_MODE = bool(monochrome)
     lang_norm = lang.lower().strip()
     if lang_norm == "zh":
         zh_font = _pick_available_font([
@@ -290,7 +305,8 @@ def direct_label(
     fontsize: float = 7.8,
 ) -> None:
     """Place a clean Nature-style direct label next to a curve endpoint (eliminating bulky legends)."""
-    color = JOURNAL_COLORS[series_idx % len(JOURNAL_COLORS)]
+    palette = get_active_colors()
+    color = palette[series_idx % len(palette)]
     ax.annotate(
         text,
         xy=(x, y),
@@ -317,8 +333,9 @@ def plot_with_ci(
     ci_label: Optional[str] = None,
 ) -> plt.Axes:
     """Plot dual-channel curve (color + linestyle + marker) with translucent uncertainty ribbon."""
-    idx = series_idx % len(JOURNAL_COLORS)
-    color = JOURNAL_COLORS[idx]
+    palette = get_active_colors()
+    idx = series_idx % len(palette)
+    color = palette[idx]
     ax.plot(
         x,
         mean,
@@ -352,12 +369,26 @@ def plot_delta_bars(
     """
     vals = np.asarray(deltas, dtype=float)
     x_pos = np.arange(len(labels))
-    c_pos = pos_color or JOURNAL_COLORS[0]
-    c_neg = neg_color or JOURNAL_COLORS[1]
+    mono = is_monochrome()
+    c_pos = pos_color or ("#262626" if mono else JOURNAL_COLORS[0])
+    c_neg = neg_color or ("#A6A6A6" if mono else JOURNAL_COLORS[1])
     bar_colors = [c_pos if v >= 0 else c_neg for v in vals]
 
-    ax.axhline(0.0, color="#64748B", linewidth=0.7, zorder=2)
-    ax.bar(x_pos, vals, width=width, color=bar_colors, alpha=0.90, zorder=3)
+    ax.axhline(0.0, color="#000000" if mono else "#64748B", linewidth=0.7, zorder=2)
+    bars = ax.bar(
+        x_pos,
+        vals,
+        width=width,
+        color=bar_colors,
+        edgecolor="#000000" if mono else "none",
+        linewidth=0.6 if mono else 0.0,
+        alpha=0.90,
+        zorder=3,
+    )
+    if mono:
+        for bar, v in zip(bars, vals):
+            if v < 0:
+                bar.set_hatch("///")
 
     ymin = float(min(0.0, float(np.nanmin(vals)) if len(vals) else 0.0))
     ymax = float(max(0.0, float(np.nanmax(vals)) if len(vals) else 0.0))
@@ -411,9 +442,33 @@ def plot_tornado(
     ord_low = lows[order]
     ord_high = highs[order]
 
+    mono = is_monochrome()
+    c_low = "#262626" if mono else JOURNAL_COLORS[0]
+    c_high = "#B3B3B3" if mono else JOURNAL_COLORS[1]
     ax.axvline(baseline, color="#000000", linewidth=0.9, zorder=3)
-    ax.barh(y_pos, ord_low - baseline, left=baseline, height=0.56, color=JOURNAL_COLORS[0], alpha=0.88, label=low_label)
-    ax.barh(y_pos, ord_high - baseline, left=baseline, height=0.56, color=JOURNAL_COLORS[1], alpha=0.88, label=high_label)
+    ax.barh(
+        y_pos,
+        ord_low - baseline,
+        left=baseline,
+        height=0.56,
+        color=c_low,
+        edgecolor="#000000" if mono else "none",
+        linewidth=0.6 if mono else 0.0,
+        alpha=0.88,
+        label=low_label,
+    )
+    ax.barh(
+        y_pos,
+        ord_high - baseline,
+        left=baseline,
+        height=0.56,
+        color=c_high,
+        edgecolor="#000000" if mono else "none",
+        linewidth=0.6 if mono else 0.0,
+        hatch="///" if mono else None,
+        alpha=0.88,
+        label=high_label,
+    )
 
     ax.set_yticks(y_pos)
     ax.set_yticklabels(ord_labels)
@@ -437,18 +492,19 @@ def plot_diverging_heatmap(
     xlabels: Sequence[str],
     ylabels: Sequence[str],
     center: float = 0.0,
-    cmap: str = "RdBu_r",
+    cmap: Optional[str] = None,
     fmt: str = ".2f",
     cbar_label: str = "",
     title: Optional[str] = None,
     annotate: bool = True,
 ) -> plt.Axes:
-    """Render a zero-centered diverging heatmap with auto-contrasting cell numbers."""
+    """Render a zero-centered diverging heatmap with WCAG luminance-contrasting cell numbers."""
     arr = np.asarray(matrix, dtype=float)
+    effective_cmap = cmap or ("Greys" if is_monochrome() else "RdBu_r")
     max_dev = max(abs(float(np.nanmin(arr)) - center), abs(float(np.nanmax(arr)) - center), 1e-9)
     norm = mcolors.TwoSlopeNorm(vmin=center - max_dev, vcenter=center, vmax=center + max_dev)
 
-    im = ax.imshow(arr, cmap=cmap, norm=norm, aspect="auto")
+    im = ax.imshow(arr, cmap=effective_cmap, norm=norm, aspect="auto")
     ax.set_xticks(np.arange(len(xlabels)))
     ax.set_xticklabels(xlabels)
     ax.set_yticks(np.arange(len(ylabels)))
@@ -456,7 +512,7 @@ def plot_diverging_heatmap(
     ax.grid(False)
     for spine in ax.spines.values():
         spine.set_visible(True)
-        spine.set_color("#CCCCCC")
+        spine.set_color("#595959" if is_monochrome() else "#CCCCCC")
         spine.set_linewidth(0.6)
 
     if annotate:
@@ -465,7 +521,9 @@ def plot_diverging_heatmap(
                 val = arr[i, j]
                 if np.isnan(val):
                     continue
-                txt_color = "white" if abs(val - center) > 0.58 * max_dev else "#1F1F1F"
+                r_bg, g_bg, b_bg, _ = im.cmap(im.norm(float(val)))
+                lum = 0.2126 * r_bg + 0.7152 * g_bg + 0.0722 * b_bg
+                txt_color = "white" if lum < 0.45 else "#1F1F1F"
                 ax.text(j, i, format(val, fmt), ha="center", va="center", color=txt_color, fontsize=7.5)
 
     cbar = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
@@ -502,9 +560,10 @@ def plot_pipeline_diagram(
     y_bot = 0.28 if feedback_edge else 0.18
     header_h = box_height * 0.28
 
+    palette = get_active_colors()
     centers: List[Tuple[float, float]] = []
     for idx, (header, body) in enumerate(stages):
-        color = JOURNAL_COLORS[idx % len(JOURNAL_COLORS)]
+        color = palette[idx % len(palette)]
         x0 = x0_start + idx * (box_w + gap)
         cx = x0 + box_w / 2.0
         centers.append((cx, y_bot))
@@ -580,12 +639,13 @@ def plot_pipeline_diagram(
         x_dst, y_dst = centers[dst_i]
         # Curve cleanly BELOW the boxes regardless of arrow direction
         rad = -0.32 if x_src > x_dst else 0.32
+        fb_color = palette[1 % len(palette)]
         fb = FancyArrowPatch(
             (x_src, y_src - 0.025),
             (x_dst, y_dst - 0.025),
             connectionstyle=f"arc3,rad={rad}",
             arrowstyle="-|>,head_length=4.5,head_width=2.8",
-            color=JOURNAL_COLORS[1],
+            color=fb_color,
             linestyle="--",
             linewidth=1.15,
             zorder=5,
@@ -597,7 +657,7 @@ def plot_pipeline_diagram(
             fb_label,
             ha="center",
             va="center",
-            color=JOURNAL_COLORS[1],
+            color=fb_color,
             fontsize=7.5,
             fontweight="bold",
         )

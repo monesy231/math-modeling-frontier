@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Zero-token session recovery, goal-backward Gate verifier, handoff auto-repair,
-and post-contest Compound digest generator for `math-modeling-frontier` (v2.3).
+and post-contest Compound digest generator for `math-modeling-frontier` (v2.4).
 
 Combines disk-truth state recovery (inspired by planning-with-files & GSD) with
 deterministic Step 1-6 gate checks so model switches, crashes, or context compactions
@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import re
@@ -249,6 +250,21 @@ def _inspect_artifacts(
         except Exception as exc:
             invalid_metric_jsons.append(f"{jf.name} ({exc})")
 
+    bad_csv_tok_rx = re.compile(
+        r"^(?:[+-]?nan|[+-]?inf|[+-]?infinity|null|none|#n/a|#div/0!|#value!|#ref!|#name\?)$",
+        re.IGNORECASE,
+    )
+    for cf in metric_csvs:
+        try:
+            c_rows = list(csv.reader(cf.read_text(encoding="utf-8-sig", errors="replace").splitlines()))
+            for r_lineno, row in enumerate(c_rows, start=1):
+                bad_tok = next((cell.strip() for cell in row if bad_csv_tok_rx.match(cell.strip())), None)
+                if bad_tok is not None:
+                    invalid_metric_jsons.append(f"{cf.name}:{r_lineno} (contains '{bad_tok}')")
+                    break
+        except Exception as exc:
+            invalid_metric_jsons.append(f"{cf.name} ({exc})")
+
     fig_pdfs = {p.stem for p in figs_dir.glob("*.pdf")} if figs_dir.is_dir() else set()
     fig_pngs = {p.stem for p in figs_dir.glob("*.png")} if figs_dir.is_dir() else set()
     paired_figs = sorted(fig_pdfs & fig_pngs)
@@ -287,6 +303,7 @@ def _inspect_artifacts(
             if p.is_file() and p.suffix.lower() in {".tex", ".md"} and p.name != "generated_metrics.tex" and "generated_tables" not in p.parts
         )
 
+    preferred_pdf_stems = {"main": 0, "paper": 1, "report": 2, "manuscript": 3, "submission": 4}
     pdf_files: List[Path] = []
     if pdf_override is not None:
         if pdf_override.is_file():
@@ -294,12 +311,18 @@ def _inspect_artifacts(
         else:
             override_errors.append(f"[PDF_OVERRIDE_MISSING] Explicit --pdf path not found: {pdf_override}")
     elif paper_dir.is_dir():
-        pdf_files = sorted(p for p in paper_dir.glob("*.pdf") if p.is_file())
+        pdf_files = sorted(
+            (p for p in paper_dir.glob("*.pdf") if p.is_file()),
+            key=lambda p: (preferred_pdf_stems.get(p.stem.lower(), 99), -p.stat().st_mtime, p.name),
+        )
 
     pdf_fresh_vs_metrics = True
-    if pdf_files and newest_metric_mtime is not None:
-        newest_pdf_mtime = max(p.stat().st_mtime for p in pdf_files)
-        pdf_fresh_vs_metrics = newest_pdf_mtime + 5.0 >= newest_metric_mtime
+    if pdf_files:
+        primary_pdf_mtime = pdf_files[0].stat().st_mtime
+        if newest_metric_mtime is not None and primary_pdf_mtime + 5.0 < newest_metric_mtime:
+            pdf_fresh_vs_metrics = False
+        if gen_metrics_tex.is_file() and primary_pdf_mtime + 5.0 < gen_metrics_tex.stat().st_mtime:
+            pdf_fresh_vs_metrics = False
 
     log_has_entries = False
     if log_path.is_file():
@@ -337,6 +360,7 @@ def _inspect_artifacts(
         "pdf_fresh_vs_metrics": pdf_fresh_vs_metrics,
         "log_has_entries": log_has_entries,
         "override_errors": override_errors,
+        "paper_override": paper_override,
         "manuscript_paths": manuscript_files,
         "pdf_paths": pdf_files,
     }
@@ -435,7 +459,9 @@ def _evaluate_gate(
         if not artifacts["pdf_paths"]:
             fails.append("[GATE_W_DRAFT] No compiled .pdf found in 04_paper/.")
         elif not artifacts["pdf_fresh_vs_metrics"]:
-            fails.append("[GATE_W_DRAFT] Compiled PDF in 04_paper/ is older than latest metrics in 03_outputs/metrics/.")
+            fails.append(
+                "[GATE_W_DRAFT] Compiled PDF in 04_paper/ is older than latest metrics or generated_metrics.tex; rebuild PDF."
+            )
 
     # Gate 6 (Gate W-Audit): Full Stage 1 deterministic audit pass + 0 PENDING traceability items
     if gate_step >= 6:
@@ -444,11 +470,13 @@ def _evaluate_gate(
                 f"[GATE_W_AUDIT] {plan_summary['traceability_pending']} Prompt Sub-Question Traceability row(s) in 00_plan.md are still not verified."
             )
         if artifacts["manuscript_paths"]:
-            paper_target = (
-                artifacts["manuscript_paths"][0]
-                if len(artifacts["manuscript_paths"]) == 1
-                else (root / "04_paper")
-            )
+            p_override = artifacts.get("paper_override")
+            if p_override is not None and p_override.is_dir():
+                paper_target = p_override
+            elif len(artifacts["manuscript_paths"]) == 1:
+                paper_target = artifacts["manuscript_paths"][0]
+            else:
+                paper_target = root / "04_paper"
             pdf_target = artifacts["pdf_paths"][0] if artifacts["pdf_paths"] else None
             cmd = [
                 sys.executable,
@@ -475,7 +503,7 @@ def _evaluate_gate(
                 for sub_csv_dir in ("submission", "deliverables"):
                     d_csv = out_root / sub_csv_dir
                     if d_csv.is_dir() and any(d_csv.rglob("*.csv")):
-                        cmd.extend(["--check-csv", str(d_csv)])
+                        cmd.extend(["--check-csv", str(d_csv), "--strict-csv"])
                 for hp in sorted(out_root.glob("*.html")):
                     if not hp.name.startswith("_"):
                         cmd.extend(["--check-html", str(hp)])
@@ -497,6 +525,18 @@ def _evaluate_gate(
     return list(dict.fromkeys(fails)), list(dict.fromkeys(warns))
 
 
+def _is_gate1_ready(plan_summary: Dict[str, Any], artifacts: Dict[str, Any]) -> bool:
+    return (
+        plan_summary["exists"]
+        and plan_summary["sec0_ok"]
+        and plan_summary["traceability_total"] > 0
+        and plan_summary["traceability_placeholders"] == 0
+        and plan_summary["spine_placeholders"] == 0
+        and artifacts["raw_ok"]
+        and artifacts["log_has_entries"]
+    )
+
+
 def _infer_next_action(
     handoff_meta: Dict[str, Any],
     plan_summary: Dict[str, Any],
@@ -504,9 +544,9 @@ def _infer_next_action(
 ) -> str:
     if not plan_summary["exists"]:
         return "Run init_project.py <dir> --lock-raw, then start MM Step 1."
-    if not plan_summary["sec0_ok"] or plan_summary["spine_placeholders"] > 0:
-        return "Finish MM Step 1 (verify 00_plan.md Sec. 0 rules, Derivation Spine & 01_log.md) -> Gate M."
-    if not artifacts["clean_files"] or not artifacts["metric_jsons"]:
+    if not _is_gate1_ready(plan_summary, artifacts):
+        return "Finish MM Step 1 (verify 00_plan.md Sec. 0 rules, Traceability, Derivation Spine, raw seal & 01_log.md) -> Gate M."
+    if not artifacts["clean_files"] or not artifacts["metric_jsons"] or artifacts["invalid_metric_jsons"]:
         return "Run MM Step 2 (reproducible cleaning + end-to-end Q1->Qn Baseline) -> Gate P1."
     if not artifacts["paired_figs"] or not artifacts["metrics_sync_fresh"]:
         return "Run MM Step 3 (upgrades, sweeps, sync_metrics.py & paired PDF/PNG visuals) -> Gate P2."
@@ -528,14 +568,14 @@ def _infer_step_and_role(
     artifacts: Dict[str, Any],
 ) -> Tuple[str, str, str, str]:
     """Return (current_step, next_role, active_task_1liner, next_trigger_1liner) from disk truth."""
-    if not plan_summary["sec0_ok"] or plan_summary["spine_placeholders"] > 0:
+    if not _is_gate1_ready(plan_summary, artifacts):
         return (
             "MM Step 1",
             "[F] Flagship (Track Choice, EDA & Formulation -> Gate M)",
-            "Verify 00_plan.md Sec. 0 rules, lock Math Derivation Spine & Parameter Provenance, log DOIs in 01_log.md.",
+            "Verify 00_plan.md Sec. 0 rules & Traceability, lock Math Derivation Spine & Raw Seal, log DOIs in 01_log.md.",
             "使用 math-modeling-frontier 执行 MM Step 1",
         )
-    if not artifacts["clean_files"] or not artifacts["metric_jsons"]:
+    if not artifacts["clean_files"] or not artifacts["metric_jsons"] or artifacts["invalid_metric_jsons"]:
         return (
             "MM Step 2",
             "[W] Workhorse (Cleaning & End-to-End Baseline -> Gate P1)",
@@ -826,7 +866,8 @@ def main() -> int:
                 print(f"[COMPOUND SAVED] {out_p}")
         elif not args.json:
             print(compound_digest)
-            return 0
+            if args.gate is None:
+                return 0
 
     next_action = _infer_next_action(handoff_meta, plan_summary, artifacts)
 
@@ -844,7 +885,7 @@ def main() -> int:
         )
 
     serializable_artifacts = {
-        k: v for k, v in artifacts.items() if k not in {"manuscript_paths", "pdf_paths"}
+        k: v for k, v in artifacts.items() if k not in {"manuscript_paths", "pdf_paths", "paper_override"}
     }
     payload: Dict[str, Any] = {
         "project_root": str(root),
@@ -864,7 +905,7 @@ def main() -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print("=" * 72)
-        print("MATH MODELING FRONTIER — O(1) SESSION CATCHUP & GATE STATUS (v2.3)")
+        print("MATH MODELING FRONTIER — O(1) SESSION CATCHUP & GATE STATUS (v2.4)")
         print("=" * 72)
         print(
             f"Relay   : handoff.md={'OK' if handoff_meta['exists'] else 'MISSING'} "
